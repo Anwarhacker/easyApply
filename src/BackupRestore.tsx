@@ -1,11 +1,14 @@
 import React, { useEffect, useState } from "react";
+import { InfoButton } from "./InfoButton";
 import {
   backupCategories,
   createBackup,
   importBackup,
   parseBackup,
+  previewBackupImport,
   type Backup,
   type Category,
+  type ImportPreview,
 } from "./backup";
 
 export function BackupRestore() {
@@ -13,6 +16,7 @@ export function BackupRestore() {
     backupCategories.map((x) => x.id),
   );
   const [backup, setBackup] = useState<Backup | null>(null);
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [mode, setMode] = useState<"merge" | "replace">("merge");
   const [lastExport, setLastExport] = useState("");
   const [message, setMessage] = useState("");
@@ -50,7 +54,10 @@ export function BackupRestore() {
       document.body.append(link);
       link.click();
       link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      // Chrome may still be resolving a blob: download after the anchor has
+      // been removed. Keep its object URL alive long enough for the download
+      // manager to consume the file.
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
       const savedAt = new Date().toISOString();
       await chrome.storage.local.set({
         "easyapply.backup.last-export": savedAt,
@@ -69,12 +76,16 @@ export function BackupRestore() {
   }
   async function selectFile(file?: File) {
     setBackup(null);
+    setPreview(null);
     setError("");
     setMessage("");
     if (!file) return;
     setBusy(true);
     try {
-      setBackup(await parseBackup(file));
+      const parsed=await parseBackup(file);
+      const planned=await previewBackupImport(parsed,mode);
+      setBackup(parsed);
+      setPreview(planned);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : "Could not read this backup file.",
@@ -85,23 +96,33 @@ export function BackupRestore() {
   }
   async function applyImport() {
     if (!backup) return;
+    setBusy(true);
+    setError("");
+    let currentPreview:ImportPreview;
+    try { currentPreview=await previewBackupImport(backup,mode); setPreview(currentPreview); }
+    catch(e) { setBusy(false); setError(e instanceof Error?e.message:"Unable to calculate import changes."); return; }
     const scope = backup.metadata.categories
       .map((id) => backupCategories.find((item) => item.id === id)?.label ?? id)
       .join(", ");
+    const summary=backup.metadata.categories.map(id=>{
+      const item=currentPreview[id as Category];
+      const label=backupCategories.find(category=>category.id===id)?.label??id;
+      return `${label}: add ${item.add}, update ${item.update}, retain ${item.retain}, remove ${item.remove}`;
+    }).join("\n");
     const warning =
       mode === "replace"
-        ? `Replace the following data categories with this backup? Existing data in these categories will be replaced:\n\n${scope}\n\nEncrypted identity, saved account passwords, and AI credentials are never changed.`
-        : `Merge these categories? Imported versions will update records with matching IDs, while unrelated existing records stay. For Answer Library questions that match, the imported answer wins.\n\n${scope}`;
-    if (!window.confirm(warning)) return;
-    setBusy(true);
-    setError("");
+        ? `Replace the following categories with this backup? Existing data in these categories will be replaced:\n\n${scope}\n\n${summary}\n\nEncrypted identity, saved account passwords, and AI credentials are never changed.`
+        : `Merge these categories? Imported versions update matching records. For matching Answer Library questions, the imported answer wins.\n\n${summary}`;
+    if (!window.confirm(warning)) { setBusy(false); return; }
     setMessage("");
     try {
       const changed = await importBackup(backup, mode);
+      const totals=Object.values(changed).reduce((sum,count)=>({add:sum.add+count.add,update:sum.update+count.update,retain:sum.retain+count.retain,remove:sum.remove+count.remove}),{add:0,update:0,retain:0,remove:0});
       setMessage(
-        `Import complete. Updated ${changed.length} storage item${changed.length === 1 ? "" : "s"} (${scope}).`,
+        `Import complete: ${totals.add} added, ${totals.update} updated, ${totals.retain} retained, ${totals.remove} removed (${scope}).`,
       );
       setBackup(null);
+      setPreview(null);
     } catch (e) {
       setError(
         e instanceof Error
@@ -112,37 +133,14 @@ export function BackupRestore() {
       setBusy(false);
     }
   }
-  const counts = backup
-    ? [
-        [
-          "Job profiles",
-          (backup.data.profiles as unknown[] | undefined)?.length,
-        ],
-        [
-          "Applications",
-          (backup.data.applications as unknown[] | undefined)?.length,
-        ],
-        [
-          "Answer Library entries",
-          (backup.data.answerLibrary as unknown[] | undefined)?.length,
-        ],
-        [
-          "Custom information profiles",
-          Object.keys((backup.data.customEntries as object | undefined) ?? {})
-            .length,
-        ],
-        [
-          "Learning preferences",
-          Object.keys(
-            (backup.data.learningPreferences as object | undefined) ?? {},
-          ).length,
-        ],
-        [
-          "Stored resumes",
-          Object.keys((backup.data.resumes as object | undefined) ?? {}).length,
-        ],
-      ].filter((x): x is [string, number] => typeof x[1] === "number")
-    : [];
+  async function chooseMode(next:"merge"|"replace") {
+    setMode(next);
+    if(!backup) return;
+    setBusy(true); setError("");
+    try { setPreview(await previewBackupImport(backup,next)); }
+    catch(e) { setPreview(null); setError(e instanceof Error?e.message:"Unable to calculate import changes."); }
+    finally { setBusy(false); }
+  }
   return (
     <section className="card backup-restore" aria-labelledby="backup-heading">
       <h1 className="text-red-400" id="backup-heading">
@@ -153,7 +151,7 @@ export function BackupRestore() {
         personal application information; keep the downloaded file somewhere
         private.
       </p>
-      <h2>Export data</h2>
+      <h2 className="help-inline">Export data<InfoButton label="Export data" content="Choose which categories to include. The JSON can contain personal information, so store and share it carefully." /></h2>
       <fieldset disabled={busy} className="backup-categories">
         <legend>Choose categories to include</legend>
         {backupCategories.map((item) => (
@@ -173,14 +171,14 @@ export function BackupRestore() {
           </label>
         ))}
       </fieldset>
-      <button
+      <div className="help-inline"><button
         type="button"
         className="highlight-action"
         disabled={busy || selected.length === 0}
         onClick={() => void exportData()}
       >
         {busy ? "Working…" : "Export Selected Data"}
-      </button>
+      </button><InfoButton label="Export selected data" content="Download the selected easyApply data as JSON. Stored resume files may be included; encrypted identity numbers, saved account credentials, and AI credentials are excluded. Keep the file secure." /></div>
       <p className="backup-muted">
         Exported resume files are embedded in the JSON. Encrypted identity
         numbers, saved account credentials, AI provider keys and session tokens
@@ -190,8 +188,8 @@ export function BackupRestore() {
         Last export:{" "}
         {lastExport ? new Date(lastExport).toLocaleString() : "Never"}
       </p>
-      <h2>Import JSON file</h2>
-      <label className="backup-file">
+      <h2 className="help-inline">Import JSON file<InfoButton label="Import backup" content="Choose an easyApply JSON backup. The file is validated and its changes are previewed before you confirm an import." /></h2>
+      <div className="help-inline"><label className="backup-file">
         Choose an easyApply backup
         <input
           type="file"
@@ -199,37 +197,30 @@ export function BackupRestore() {
           disabled={busy}
           onChange={(event) => void selectFile(event.currentTarget.files?.[0])}
         />
-      </label>
+      </label><InfoButton label="Choose backup file" content="Select a valid easyApply JSON export no larger than 20 MB. Invalid or unsupported files are rejected before changes are applied." /></div>
       {backup && (
         <div className="backup-preview" aria-live="polite">
-          <h3>Import preview</h3>
+          <h3 className="help-inline">Import preview<InfoButton label="Import preview" content="Review the displayed add, update, retain, and remove counts before continuing. The preview is recalculated when you change the import mode." /></h3>
           <p>Created {new Date(backup.exportedAt).toLocaleString()}</p>
-          <ul>
-            {counts.map(([label, count]) => (
-              <li key={label}>
-                {label}: {count}
-              </li>
-            ))}
-          </ul>
-          <label>
+          {preview&&<div className="backup-change-summary"><h4>Change summary</h4><table><thead><tr><th>Category</th><th>Add</th><th>Update</th><th>Retain</th><th>Remove</th></tr></thead><tbody>{backup.metadata.categories.map(id=>{const counts=preview[id];return <tr key={id}><th>{backupCategories.find(item=>item.id===id)?.label??id}</th><td>{counts.add}</td><td>{counts.update}</td><td>{counts.retain}</td><td>{counts.remove}</td></tr>;})}</tbody></table></div>}
+          <div className="help-inline"><label>
             Import mode{" "}
             <select
               value={mode}
-              onChange={(event) =>
-                setMode(event.target.value as "merge" | "replace")
-              }
+              disabled={busy}
+              onChange={(event) => void chooseMode(event.target.value as "merge" | "replace")}
             >
               <option value="merge">Merge data</option>
               <option value="replace">Replace included categories</option>
             </select>
-          </label>
+          </label><InfoButton label="Import mode" content={mode === "merge" ? "Merge updates matching records and keeps unrelated existing records. Imported matching Answer Library entries take precedence." : "Replace overwrites only the categories listed in this backup and may remove existing records in those categories. Review the change summary before confirming."} /></div>
           <p>
             {mode === "merge"
               ? "Matching IDs are updated from the backup; unrelated existing records are preserved. For matching Answer Library questions, the imported entry wins."
               : "Only the categories listed above are replaced. Other data, including encrypted vaults and credentials, stays untouched."}
           </p>
           <div>
-            <button
+            <div className="help-inline"><button
               type="button"
               disabled={busy}
               onClick={() => setBackup(null)}
@@ -243,7 +234,7 @@ export function BackupRestore() {
               onClick={() => void applyImport()}
             >
               {busy ? "Importing…" : "Import Data"}
-            </button>
+            </button><InfoButton label="Confirm import" content="Apply the validated changes after reviewing the summary. easyApply will ask you to confirm the import and will attempt to restore previous data if saving fails." /></div>
           </div>
         </div>
       )}

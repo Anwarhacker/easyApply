@@ -29,7 +29,7 @@ test("production package removes profile resumes and retains unrelated applicati
       await chrome.runtime.sendMessage({ type:"save-stored-resume",profileId:profile.id,item:{name:"frontend.pdf",size:5,type:"application/pdf",dataBase64:"data:application/pdf;base64,JVBERi0=",updatedAt:new Date().toISOString()} });
     }, profile);
     await page.reload();
-    await expect(page.getByLabel("Active profile")).toHaveValue(profile.id);
+    await expect(page.getByLabel("Active profile", {exact:true})).toHaveValue(profile.id);
     await expect(page.getByRole("button", {name:"+ New profile",exact:true})).toBeEnabled();
     for (const [open, close] of [
       ["Cover letter", "Close Cover letter"], ["PDF resume", "Close Resume Autofill"],

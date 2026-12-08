@@ -190,9 +190,9 @@ Supported empty native dropdowns and radio groups use exact answers or a small l
 
 ### Remember for next time
 
-After activating easyApply on a page, manually answering an ordinary unmatched question and leaving the field offers Save / Dismiss. Enable automatic learning for the selected profile to save new answers immediately; changed answers still require review. Only trusted manual edits are considered; generated fills and protected questions are excluded. Save adds a per-profile `customFieldAnswers` record. Profile Settings lets you edit or forget these answers (then Save profile). They use unencrypted local profile storage and are included in exports, not AI career facts.
+After activating easyApply on a page, manually answering an ordinary unmatched question and leaving the field offers Save / Dismiss. Enable automatic learning for the selected profile to save eligible new answers immediately; changed answers still require review. Only trusted manual edits are considered; generated fills and protected questions are excluded. Newly learned answers go into the existing Answer Library with their field type, source, confidence, verification state, role context, and usage feedback. Older per-profile `customFieldAnswers` remain available and are not migrated or removed. Review, edit, mark verified, search, or delete library entries in the Answer Library settings tab. Both stores remain local to this Chrome profile and are included in JSON backup; this is not AI training.
 
-Scan previews and Quick Fill reuse answers for normalized exact question text on empty supported text inputs, textareas and native selects. Words, locations, numbers and negation must match; semantic guessing is intentionally absent. Controls must still match the scan snapshot, and existing answers stay untouched. This requires activating the extension on each page, preserving the existing activeTab permission model. Learning does not require submission. Fields are processed in sequence, with one review prompt at a time. A pending review suggestion expires after 15 minutes in session storage and can reappear on the next extension activation after navigation. Learning an answer does not indicate that the application was submitted or accepted.
+Scan previews suggest library answers for similar safe text questions and for native select and radio choices only when a unique option matches. By default, choose suggestions in the preview. The separate **Preselect high-confidence verified learned answers** setting preselects a single verified learned answer only when confidence and match scores meet the 90% threshold with a clear lead over alternatives. You still review the preview and click **Fill selected fields**; the extension never fills on scan or submits an application. Existing values stay protected. An explicit question variant improves matching; rejecting a suggestion records that question as unsuitable for that answer. A successful-use count changes only after the page retains and validates the filled value. This requires activating the extension on each page, preserving the existing `activeTab` permission model. Learning does not require submission. Fields are processed in sequence, with one review prompt at a time. A pending review suggestion expires after 15 minutes in session storage and can reappear on the next extension activation after navigation. Learning an answer does not indicate that the application was submitted or accepted.
 
 ## Publication builds
 
@@ -246,18 +246,20 @@ Use **Attach to job page** in the popup to attach the selected profile's saved r
 ## Learning new application answers
 
 Enable **Learn new answers automatically** for the selected saved profile to learn
-ordinary unmatched questions after manually entering an answer and leaving the
-field. Activate easyApply on the page first. Supported controls are text, URL,
-search and number inputs, textareas and single-choice native dropdowns. Custom
-combobox search text, credentials, identity, legal consent and sensitive questions
-are excluded. No submit is required and programmatic autofill events are ignored.
+ordinary unmatched questions after manually answering and leaving the field.
+With it off, approve each answer using Save; changed answers always require review.
+Supported controls include text, URL, search and number inputs, textareas,
+single-choice native dropdowns and native radio groups. Custom combobox search,
+credentials, identity, legal consent and other sensitive questions are excluded.
+No submission is required and generated fill events are ignored.
 
-New answers save locally to that profile (up to 100, 2,000 characters each).
-Changed answers require Save / Dismiss confirmation. With automatic learning off,
-all new answers ask before saving. Future scans reuse answers only for matching
-normalized question text, preserving existing field values. Manage or forget
-answers in Settings → Remembered field answers; Saved Info shows and exports
-them. This is local question-answer memory, not AI training or fuzzy guessing.
+New answers are stored in the local Answer Library and included in JSON backups.
+Review question variants, answer history and usage feedback there. Suggestions
+appear during scan; native dropdown and radio suggestions require a unique option
+match. **Preselect high-confidence verified learned answers** is a separate,
+off-by-default setting. It only preselects a verified learned answer with a clear
+90%+ match; the user still reviews and clicks Fill selected fields. Existing
+values remain protected. This is local question-answer memory, not AI training.
 
 
 

@@ -46,10 +46,12 @@ import { Onboarding } from "./Onboarding";
 import { labelExamples } from "./label-examples";
 import { SmartFillPrompt } from "./SmartFillPrompt";
 import { WhyHireBoxes } from "./WhyHireBoxes";
+import { InfoButton } from "./InfoButton";
 import { AboutYouBox } from "./AboutYouBox";
 import { AnswerLibrary } from "./AnswerLibrary";
 import { BackupRestore } from "./BackupRestore";
-import { getAnswerLibrary, recordAnswerUsage } from "./answer-library";
+import { getAnswerLibrary, recordAnswerFeedback, recordAnswerUsage } from "./answer-library";
+import { preselectVerifiedLearnedAnswers } from "./learning-policy";
 import { ResumeParserModal } from "./ResumeParserModal";
 import { CoverLetterModal } from "./CoverLetterModal";
 import { ResumeVaultCard } from "./ResumeVaultCard";
@@ -333,20 +335,24 @@ function App() {
       ),
     );
     if (result.error) throw Error(result.error);
+    const useLearned = (await chrome.storage.local.get(`easyapply.learned-autofill:${profile.id}`))[`easyapply.learned-autofill:${profile.id}`] === true;
+    const reviewedMatches: Match[] = preselectVerifiedLearnedAnswers(result.matches, useLearned);
     setTarget(current.id);
     setScanToken(result.scanId);
     setPageUrl(result.url);
-    setMatches(result.matches);
+    setMatches(reviewedMatches);
+    const suggestedIds: string[] = [...new Set<string>(reviewedMatches.flatMap((match: Match) => match.answerSuggestions?.map(suggestion => suggestion.id) ?? []))];
+    for (const id of suggestedIds) void recordAnswerFeedback(id, "suggested").catch(() => {});
     setMatchFilter("all");
     setMatchSearch("");
     setConfirmed(false);
     setMessage([resumeStatus, answerLibraryStatus, aiStatus || (
-      result.matches.length
-        ? result.matches.some((m: Match) => m.selected)
+      reviewedMatches.length
+        ? reviewedMatches.some((m: Match) => m.selected)
           ? "Review each value before filling."
           : "No fields are selected. Check that your profile has values for these fields. Unrecognized or unsupported fields need manual entry."
         : "No eligible fields found. Embedded frames and closed shadow roots are not supported."),
-      result.matches.some((m: Match) => m.answerSuggestions?.length) ? "Choose a saved answer below to add it to the reviewed fill list." : ""].filter(Boolean).join(" "),
+      reviewedMatches.some((m: Match) => m.answerSuggestions?.length) ? "Choose a saved answer below to add it to the reviewed fill list." : ""].filter(Boolean).join(" "),
     );
   }
   return (
@@ -491,6 +497,7 @@ function App() {
       )}
       <fieldset disabled={busy || !loaded} className="app-controls">
         <div className="toolbar">
+          <div className="help-inline">
           <select
             aria-label="Active profile"
             value={active}
@@ -510,7 +517,10 @@ function App() {
               </option>
             ))}
           </select>
+          <InfoButton label="Active profile" content="Choose which saved profile easyApply uses for field matching and filling. Check that it fits the role before scanning." />
+          </div>
           {settings ? (
+            <div className="help-inline">
             <button
               className="highlight-action"
               onClick={() => { if (!canLeaveDraft()) return; void run(async () => {
@@ -522,6 +532,8 @@ function App() {
             >
               + New profile
             </button>
+            <InfoButton label="Create profile" content="Start a separate profile for another role or set of application details. Save your current edits before switching profiles." />
+            </div>
           ) : (
             <button onClick={() => chrome.runtime.openOptionsPage()}>
               Settings ↗
@@ -783,7 +795,7 @@ function App() {
                     Save profile
                   </button>
                   {profile && (
-                    <button
+                    <div className="help-inline"><button
                       type="button"
                       className="danger"
                       onClick={() => {
@@ -797,7 +809,7 @@ function App() {
                               const current = await readData();
                               const next = current.profiles.filter(p => p.id !== active);
                               await deleteStoredResume(active);
-                              await chrome.storage.local.remove(["vault:" + active, "custom:" + active, "easyapply.learning:" + active]);
+                              await chrome.storage.local.remove(["vault:" + active, "custom:" + active, "easyapply.learning:" + active, "easyapply.learned-autofill:" + active]);
                               await saveProfiles(next, current.activeProfileId === active ? "" : current.activeProfileId);
                               setProfiles(next);
                             });
@@ -807,7 +819,7 @@ function App() {
                       }}
                     >
                       Delete profile
-                    </button>
+                    </button><InfoButton label="Delete profile" content="Deletes this profile, its saved resume, custom entries, and encrypted identity vault. Tracker records stay separate. The deletion cannot be undone here." /></div>
                   )}
                 </footer>
               </form>
@@ -816,7 +828,7 @@ function App() {
             {tab === "backup" && <BackupRestore />}
             {tab === "identity" && (
               <section className="card">
-                <h2>Encrypted identity vault</h2>
+                <h2 className="help-inline">Encrypted identity vault<InfoButton label="Encrypted identity vault" content="Only PAN and Aadhaar saved here are encrypted. The passphrase is not saved; if you forget it, the vault cannot be recovered." /></h2>
                 <p>
                   PAN and Aadhaar are encrypted separately with AES-GCM. Your
                   vault passphrase is never saved. Losing it means the identity
@@ -941,14 +953,14 @@ function App() {
         ) : (
           <>
             <section className="card">
-              <h2>Ready when you are</h2>
+              <h2 className="help-inline">Ready when you are<InfoButton label="Application scan" content="Scan the current page for supported visible fields and review proposed matches before filling. Unsupported or uncertain fields need your attention." /></h2>
               <p>
                 {profile
                   ? "Attach your saved resume, preview your details, and fill empty AI questions in one scan."
                   : "Add your first profile in Settings to get started."}
               </p>
               {!profile && <button type="button" className="primary wide" onClick={() => chrome.runtime.openOptionsPage()}>Create my first profile →</button>}
-              <button
+              <div className="help-inline help-inline-scan"><button
                 className="primary wide"
                 disabled={busy || !profile}
                 onClick={() => run(scan, "Scanning application fields…")}
@@ -957,6 +969,8 @@ function App() {
                   ? "Scanning…"
                   : "Scan application form"}
               </button>
+              <InfoButton label="Scan application form" content="Find supported fields on the current page and prepare a review list. Scanning does not submit the application; review the matches before filling." />
+              </div>
               {scannedAIFields.length > 0 && <section className="scan-ai-fields" aria-label="Scanned AI fields">
                 <div className="scan-ai-heading"><h3>AI application fields</h3><span className="scan-ai-count">{scannedAIFields.length} {scannedAIFields.length === 1 ? "field" : "fields"}</span></div>
                 <p className="hint">Regenerate replaces only this AI-filled answer. Available for two minutes; manual edits are preserved.</p>
@@ -1046,7 +1060,7 @@ function App() {
                     Review matches{" "}
                     <span className="badge">
                       {matches.filter((m) => m.selected).length} of {matches.length} selected
-                    </span>
+                    </span><InfoButton label="Review detected fields" content="Check the field label, suggested value, confidence, and evidence. Leave uncertain answers unchecked and complete unsupported fields manually." />
                   </h2>
                   <div className="flex gap-1.5">
                     <button
@@ -1135,11 +1149,16 @@ function App() {
                       <strong>Saved answer suggestions</strong>
                       {m.answerSuggestions.map(suggestion => <article key={suggestion.id}>
                         <div><span>{Math.round(suggestion.score * 100)}% · {suggestion.category}{suggestion.reasons.length ? ` · ${suggestion.reasons.join(", ")}` : ""}</span><p>{suggestion.question}</p><blockquote>{suggestion.answer}</blockquote></div>
+                          <button type="button" disabled={busy} onClick={event => {
+                          event.preventDefault(); event.stopPropagation();
+                          void recordAnswerFeedback(suggestion.id, "accepted").catch(() => {});
+                          setMatches(current => current.map(item => item.id === m.id ? { ...item, value: suggestion.value ?? suggestion.answer, answerId: suggestion.id, remembered: true, selected: true, reason: "Saved answer selected — review before filling." } : item));
+                          }}>{m.answerId === suggestion.id ? "Selected" : "Use answer"}</button><InfoButton label="Use suggested answer" content="Add this saved answer to the review list. It will only be filled if you keep it selected and choose Fill." />
                         <button type="button" disabled={busy} onClick={event => {
                           event.preventDefault(); event.stopPropagation();
-                          void recordAnswerUsage(suggestion.id).catch(() => {});
-                          setMatches(current => current.map(item => item.id === m.id ? { ...item, value: suggestion.answer, answerId: suggestion.id, remembered: true, selected: true, reason: "Saved answer selected — review before filling." } : item));
-                        }}>{m.answerId === suggestion.id ? "Selected" : "Use answer"}</button>
+                          void recordAnswerFeedback(suggestion.id, "rejected", m.label).catch(() => {});
+                          setMatches(current => current.map(item => item.id === m.id ? { ...item, answerSuggestions: item.answerSuggestions?.filter(candidate => candidate.id !== suggestion.id), answerId: item.answerId === suggestion.id ? undefined : item.answerId, selected: item.answerId === suggestion.id ? false : item.selected } : item));
+                        }}>Not the same question</button>
                       </article>)}
                     </div>}
                     </React.Fragment>
@@ -1197,7 +1216,7 @@ function App() {
                 )}
 
                   <p className="fill-selection-summary" aria-live="polite">{matches.filter(m => m.selected).length} fields selected · Review before filling</p>
-                  <button type="button"
+                  <div className="help-inline help-inline-scan"><button type="button"
                     className="primary wide fill-cta-btn"
                     disabled={
                       busy ||
@@ -1238,8 +1257,9 @@ function App() {
                         60000,
                       );
                       if (r.error) throw Error(r.error);
+                      for (const id of r.successfulAnswerIds ?? []) void recordAnswerUsage(id).catch(() => {});
                       setMessage(
-                        `Filled ${r.filled} fields. ${r.errors.join(". ")} Review the page and submit manually.`,
+                        `Filled ${r.filled} fields.${r.resumeAttached ? " Saved resume attached and verified." : ""} ${r.errors.join(". ")} Review the page and submit manually.`,
                       );
                       setConfirmed(false);
                       setMatches([]);
@@ -1254,6 +1274,8 @@ function App() {
                     ? "Filling…"
                     : "Fill selected fields"}
                 </button>
+                  <InfoButton label="Fill selected fields" content="Fill only selected supported fields on the current page. Verify the values and finish or submit the application yourself." />
+                  </div>
               </div>
       )}
     </main>

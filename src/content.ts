@@ -1,7 +1,7 @@
 import { installFieldMemory, memoryQuestion } from "./field-memory-page";
 import { localDate } from "./application-tracker";
 import { installStepMonitor, isNextStepLabel, navigationLabel } from "./step-monitor";
-import { customFieldAnswersSchema, customFieldAnswerKindsSchema, rememberedAnswer, rememberedAnswerKind } from "./field-memory";
+import { customFieldAnswersSchema, customFieldAnswerKindsSchema, rememberedAnswer, rememberedAnswerKind, memoryControlKindFor } from "./field-memory";
 import { isDisclosureField, approvedDisclosureValue, disclosureAnswerMatches } from "./disclosures";
 import { fillSavedResume } from "./resume-page";
 import { aiFillSchema, scanAIPage, fillAIPage, aiReplaceSchema, replaceAIAnswer } from "./ai-page";
@@ -37,8 +37,9 @@ import {
 } from "./resume-vault";
 
 function fieldForControl(el: Control, hints = signals(el), detected = matchField(hints)) {
-  const field = detected;
-  return field && birthDatePart(el, hints) ? "dob" : field;
+  // A birth-date part has stronger meaning than a generic or ambiguous label
+  // match, provided it is explicitly nested in a DOB context.
+  return birthDatePart(el, hints) ? "dob" : detected;
 }
 function supportedDatePicker(el: Control): boolean {
   return el instanceof HTMLInputElement && el.readOnly && fieldForControl(el) === "dob" && (el.classList.contains("flatpickr-input") || el.classList.contains("hasDatepicker"));
@@ -73,8 +74,8 @@ function precedesInForm(first: Control, second: Control): boolean {
     !!(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
-const rememberedMatches = new Map<string, {question: string; answer: string; kind: "text" | "textarea" | "select" | ""}>();
-const answerSuggestionMatches = new Map<string, Map<string, {question: string; answer: string}>>();
+const rememberedMatches = new Map<string, {question: string; answer: string; kind: "text" | "textarea" | "select" | "radio" | ""}>();
+const answerSuggestionMatches = new Map<string, Map<string, {question: string; answer: string; sourceAnswer?: string; optionText?: string}>>();
 const disclosureApprovals = new Map<string, string>();
 function disclosureControlValue(el: Control, answer: string): string {
   if (!answer) return "";
@@ -145,7 +146,7 @@ const controlValue = (el: Control) => {
   return (el as HTMLInputElement).value || "";
 };
 
-function detect(values: Record<string, string>, answers: Record<string, string> = {}, profileId = "", answerLibrary: SavedAnswer[] = [], answerKinds: Record<string, "text" | "textarea" | "select"> = {}): Match[] {
+function detect(values: Record<string, string>, answers: Record<string, string> = {}, profileId = "", answerLibrary: SavedAnswer[] = [], answerKinds: Record<string, "text" | "textarea" | "select" | "radio"> = {}): Match[] {
   if (filling) throw Error("A fill is still running. Wait for its result before scanning again.");
   rememberedMatches.clear();
   answerSuggestionMatches.clear();
@@ -280,19 +281,39 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
         const question = memoryQuestion(el);
         const answer = rememberedAnswer(question, answers);
         const rememberedKind = rememberedAnswerKind(question, answerKinds);
-        const controlKind = el instanceof HTMLSelectElement ? "select" : el instanceof HTMLTextAreaElement ? "textarea" : el instanceof HTMLInputElement ? "text" : "";
+        const controlKind = memoryControlKindFor(el.tagName, el instanceof HTMLInputElement ? el.type : "");
         if (answer && (el instanceof HTMLSelectElement || el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && (!rememberedKind || rememberedKind === controlKind)) {
           if (el instanceof HTMLSelectElement) {
             const options = [...el.options].filter(o => !o.disabled && !o.parentElement?.matches("optgroup[disabled]") && o.text.trim() === answer);
             value = options.length === 1 ? options[0].value : "";
             if (value) { expectedAnswer = answer; expectedOptionText = answer; }
+          } else if (el instanceof HTMLInputElement && el.type === "radio") {
+            const choice = matchRadioChoice(answer, radioGroupChoices(el));
+            if (choice?.element === el) { value = answer; radioChoiceResolved = true; }
           } else value = answer;
           if (value) rememberedMatches.set(id, {question,answer,kind:rememberedKind});
-        } else if (question && (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && ["text", "search"].includes(el.type))) {
-          const suggestions = rankAnswerMatches(question, answerLibrary, answerRole);
+        } else if (question && (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && (["text", "search", "number"].includes(el.type) || el.type === "radio") || el instanceof HTMLSelectElement)) {
+          const suggestionKind = el instanceof HTMLSelectElement ? "select" : el instanceof HTMLTextAreaElement ? "textarea" : el instanceof HTMLInputElement && el.type === "radio" ? "radio" : el instanceof HTMLInputElement && el.type === "number" ? "number" : "text";
+          const suggestions = rankAnswerMatches(question, answerLibrary, answerRole).flatMap(match => {
+            const saved = match.answer;
+            if (saved.fieldType !== "unknown" && saved.fieldType !== suggestionKind && !(saved.fieldType === "combobox" && suggestionKind === "select")) return [];
+            let suggestedValue = saved.answer;
+            let suggestedOptionText: string | undefined;
+            if (el instanceof HTMLSelectElement) {
+              const options = [...el.options].filter(option => !option.disabled && !option.parentElement?.matches("optgroup[disabled]")).map(option => ({value:option.value,text:option.text}));
+              const option = matchSelectOption(saved.answer, options);
+              if (!option) return [];
+              suggestedValue = option.value;
+              suggestedOptionText = option.text;
+            } else if (isRadioControl(el)) {
+              const choice = matchRadioChoice(saved.answer, radioGroupChoices(el));
+              if (!choice || choice.element !== el) return [];
+            }
+            return [{...match,suggestedValue,suggestedOptionText}];
+          });
           if (suggestions.length) {
-            answerSuggestions = suggestions.map(({ answer: saved, score, reasons }) => ({ id: saved.id, question: saved.question, answer: saved.answer, category: saved.category, score, reasons }));
-            answerSuggestionMatches.set(id, new Map(suggestions.map(({ answer: saved }) => [saved.id, { question, answer: saved.answer }])));
+            answerSuggestions = suggestions.map(({ answer: saved, suggestedValue, score, reasons }) => ({ id: saved.id, question: saved.question, answer: saved.answer, value: suggestedValue, category: saved.category, score, confidence:saved.confidence, verification:saved.verification, source:saved.source, reasons }));
+            answerSuggestionMatches.set(id, new Map(suggestions.map(({ answer: saved, suggestedValue, suggestedOptionText }) => [saved.id, { question, answer: suggestedValue, sourceAnswer:saved.answer, optionText:suggestedOptionText }])));
           }
         }
       }
@@ -380,7 +401,7 @@ async function fill(
   matches: Match[],
   confirmSensitive: boolean,
   token: string,
-): Promise<{ filled: number; errors: string[] }> {
+): Promise<{ filled: number; errors: string[]; resumeAttached?: boolean; successfulAnswerIds?: string[] }> {
   if (filling) throw Error("A fill is already running. Wait for its result.");
   filling = true;
   try { return await performFill(matches, confirmSensitive, token); }
@@ -390,7 +411,7 @@ async function performFill(
   matches: Match[],
   confirmSensitive: boolean,
   token: string,
-): Promise<{ filled: number; errors: string[] }> {
+): Promise<{ filled: number; errors: string[]; resumeAttached?: boolean; successfulAnswerIds?: string[] }> {
   if (
     token !== scanId ||
     location.href !== scanUrl ||
@@ -398,8 +419,9 @@ async function performFill(
   )
     throw Error("This preview expired or the page changed. Scan again.");
   let filled = 0;
+  let resumeAttached = false;
   const errors: string[] = [];
-  const receipts: { el: Control; expected: string; label: string }[] = [];
+  const receipts: { el: Control; expected: string; label: string; answerId?: string }[] = [];
   const changedControls: Control[] = [];
   const fillDeadline = Date.now() + 45000;
   for (const m of matches) {
@@ -437,6 +459,10 @@ async function performFill(
       ? "select"
       : el && isRadioControl(el) ? "radio" : (el as HTMLInputElement)?.type || el?.tagName.toLowerCase();
     const suggestedAnswer = m.answerId ? answerSuggestionMatches.get(m.id)?.get(m.answerId) : undefined;
+    if (suggestedAnswer && el instanceof HTMLSelectElement && snapshot) {
+      snapshot.expectedAnswer = suggestedAnswer.sourceAnswer ?? suggestedAnswer.answer;
+      snapshot.expectedOptionText = suggestedAnswer.optionText;
+    }
     const optionsChanged = isSelect && (el as HTMLSelectElement).innerHTML !== snapshot?.selectOptions;
     const dependencyRefresh = !!el && filled > 0 && isSelect && (replacedByParent || optionsChanged);
     if (dependencyRefresh && el instanceof HTMLSelectElement && snapshot) {
@@ -493,7 +519,10 @@ async function performFill(
             if (token !== scanId || location.href !== scanUrl || !fileInput.isConnected || fileInput.matches(":disabled") || fileInput.files?.length)
               throw Error("Resume field or page changed; scan again.");
             if (!acceptsResumeFile(fileObj, fileInput.accept)) throw Error("Saved resume format is not accepted by this field.");
-            injected = injectFileIntoInput(fileInput, fileObj);
+            injected = injectFileIntoInput(fileInput, fileObj) &&
+              fileInput.files?.[0]?.name === fileObj.name &&
+              fileInput.files[0].size === fileObj.size;
+            if (injected) resumeAttached = true;
           }
         } catch (error) {
           errors.push(error instanceof Error ? error.message : "Resume could not be attached. Select it manually.");
@@ -517,8 +546,8 @@ async function performFill(
       errors.push(`${m.label}: a radio choice is already selected; existing answer preserved`);
       continue;
     }
-    const memory = suggestedAnswer ?? rememberedMatches.get(m.id);
-    const currentMemoryKind = el instanceof HTMLSelectElement ? "select" : el instanceof HTMLTextAreaElement ? "textarea" : el instanceof HTMLInputElement ? "text" : "";
+    const memory = suggestedAnswer ? {...suggestedAnswer, answer:suggestedAnswer.sourceAnswer ?? suggestedAnswer.answer} : rememberedMatches.get(m.id);
+    const currentMemoryKind = memoryControlKindFor(el.tagName, el instanceof HTMLInputElement ? el.type : "");
     if (memory && (memoryQuestion(el) !== memory.question || ("kind" in memory && memory.kind && memory.kind !== currentMemoryKind) || (el instanceof HTMLSelectElement && [...el.options].filter(o => !o.disabled && !o.parentElement?.matches("optgroup[disabled]") && o.value === m.value && o.text.trim() === memory.answer).length !== 1))) {
       errors.push(`${m.label}: remembered question changed; scan again`); continue;
     }
@@ -534,14 +563,14 @@ async function performFill(
       el.setAttribute("data-easyapply-date", token);
       try {
         const response = await chrome.runtime.sendMessage({ type: "set-page-date", token, iso: m.value });
-        if (response?.filled) { receipts.push({ el, expected: controlValue(el), label: m.label }); filled++; }
+        if (response?.filled) { receipts.push({ el, expected: controlValue(el), label: m.label, answerId: m.answerId }); filled++; }
         else errors.push(`${m.label}: calendar requires manual selection`);
       } catch { errors.push(`${m.label}: calendar requires manual selection`); }
       finally { el.removeAttribute("data-easyapply-date"); }
       continue;
     }
     if (el instanceof HTMLInputElement && isReactSelect(el)) {
-      if (await fillReactSelect(el, m.value, m.field ?? undefined, { ...selectContexts.get(m.id), valid: () => scanId === token && location.href === scanUrl })) { receipts.push({ el, expected: controlValue(el), label: m.label }); filled++; }
+      if (await fillReactSelect(el, m.value, m.field ?? undefined, { ...selectContexts.get(m.id), valid: () => scanId === token && location.href === scanUrl })) { receipts.push({ el, expected: controlValue(el), label: m.label, answerId: m.answerId }); filled++; changedControls.push(el); }
       else errors.push(`${m.label}: no unique matching option was accepted; select manually`);
       continue;
     }
@@ -596,7 +625,7 @@ async function performFill(
         errors.push(`${m.label}: selected option does not match the expected answer; review this field`);
         continue;
       }
-      receipts.push({ el, expected: matched.value, label: m.label });
+      receipts.push({ el, expected: matched.value, label: m.label, answerId: m.answerId });
       filled++;
       changedControls.push(el);
       continue;
@@ -604,7 +633,7 @@ async function performFill(
     if (isDropdownControl(el)) {
       const ok = await fillCustomDropdown(el as HTMLElement, m.value, m.field ?? undefined);
       if (ok) {
-        receipts.push({ el, expected: controlValue(el), label: m.label });
+        receipts.push({ el, expected: controlValue(el), label: m.label, answerId: m.answerId });
         filled++;
         changedControls.push(el);
       } else {
@@ -629,7 +658,7 @@ async function performFill(
         errors.push(`${m.label}: website did not accept the selected choice; review this field`);
         continue;
       }
-      receipts.push({ el, expected: "true", label: m.label });
+      receipts.push({ el, expected: "true", label: m.label, answerId: m.answerId });
       if (el instanceof HTMLElement) {
         el.dispatchEvent(new FocusEvent("blur", { bubbles: true, composed: true }));
         el.dispatchEvent(new FocusEvent("focusout", { bubbles: true, composed: true }));
@@ -655,7 +684,7 @@ async function performFill(
         /* Ignore descriptor access errors */
       }
       el.value = m.value;
-      receipts.push({ el, expected: m.value, label: m.label });
+      receipts.push({ el, expected: m.value, label: m.label, answerId: m.answerId });
       if (tracker) {
         tracker.setValue(prevVal);
       }
@@ -684,7 +713,7 @@ async function performFill(
         /* Ignore descriptor access errors */
       }
       (el as HTMLInputElement).value = m.value;
-      receipts.push({ el: el as HTMLInputElement | HTMLTextAreaElement, expected: m.value, label: m.label });
+      receipts.push({ el: el as HTMLInputElement | HTMLTextAreaElement, expected: m.value, label: m.label, answerId: m.answerId });
       if (tracker) {
         tracker.setValue(prevVal);
       }
@@ -771,11 +800,12 @@ async function performFill(
   // valid values. Later dependent controls may have cleared earlier fills.
   // Bounded window for debounced validation; backend acceptance still needs review.
   if (receipts.length) await new Promise(resolve => setTimeout(resolve, 750));
-  for (const { el, expected, label } of receipts) {
+  const successfulAnswerIds: string[] = [];
+  for (const { el, expected, label, answerId } of receipts) {
     if (!el.isConnected || !expected || controlValue(el) !== expected || ("validity" in el && !(el as HTMLInputElement).validity.valid) || el.getAttribute("aria-invalid") === "true") {
       filled--;
       errors.push(`${label}: website cleared, changed, or rejected the value; review this field`);
-    }
+    } else if (answerId) successfulAnswerIds.push(answerId);
   }
   // Consume the preview, including partial fills. Never replay stale values.
   scanId = "";
@@ -783,7 +813,7 @@ async function performFill(
   disclosureApprovals.clear();
   phonePairs.clear();
   snapshots.clear();
-  return { filled, errors };
+  return { filled, errors, resumeAttached, successfulAnswerIds };
 }
 declare global {
   interface Window {

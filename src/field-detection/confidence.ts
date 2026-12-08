@@ -32,7 +32,10 @@ export function scoreField(metadata: FieldMetadata, field: string | null) {
   if (metadata.type === "email" || metadata.type === "tel") add("type", metadata.type);
 
   const represented = new Set([metadata.labelText, metadata.ariaLabel, metadata.placeholder, metadata.autocomplete, metadata.name, metadata.id]);
-  for (const hint of metadata.signals.slice(0, 12)) {
+  // Skip empty signal slots before applying the cap. Signal arrays preserve
+  // authority order but include placeholders for absent attributes; slicing
+  // first can hide a useful legend or nearby label beyond those placeholders.
+  for (const hint of metadata.signals.filter(Boolean).slice(0, 12)) {
     if (hint && !represented.has(hint) && matchField([hint]) === field) {
       add("nearby", hint);
       represented.add(hint);

@@ -45,34 +45,65 @@ test("unpacked extension saves profile, previews and fills local form without su
     await settings.goto(`chrome-extension://${id}/settings.html`);
     const tour = settings.getByRole("dialog", { name: "Welcome to easyApply" });
     await expect(tour).toBeVisible();
-    await tour.getByRole("button", { name: /^Next/ }).click();
+    await expect(tour.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+    await tour.getByRole("button", { name: "Next: Start Tour" }).click();
     await settings.reload();
     await expect(
-      settings.getByRole("dialog", { name: "1-Click PDF Resume Parser" }),
+      settings.getByRole("dialog", { name: "Welcome to easyApply" }),
     ).toBeVisible();
+    await expect(settings.getByRole("progressbar", { name: "Tour progress" })).toHaveAttribute("aria-valuenow", "2");
     await settings.getByRole("button", { name: /Back$/ }).click();
     await expect(
       settings.getByRole("dialog", { name: "Welcome to easyApply" }),
     ).toBeVisible();
     await settings.screenshot({ path: "test-results/welcome-tour.png" });
-    for (let i = 0; i < 5; i++)
-      await settings.getByRole("button", { name: /^Next/ }).click();
-    await settings
-      .getByRole("button", { name: /^Create my profile/ })
-      .click();
+    await settings.getByRole("button", { name: "Next: Start Tour" }).click();
+    for (let i = 0; i < 6; i++)
+      await settings.getByRole("button", { name: /Continue/ }).click();
+    await settings.getByRole("button", { name: "Create a Profile" }).click();
     await expect(settings.getByRole("dialog")).toHaveCount(0);
     await settings.reload();
     await expect(
-      settings.getByRole("button", { name: /Quick tour/ }),
+      settings.getByRole("button", { name: "Quick Tour", exact: true }),
     ).toBeEnabled();
     await expect(settings.getByRole("dialog")).toHaveCount(0);
     await settings
-      .getByRole("button", { name: /Quick tour/ })
+      .getByRole("button", { name: "Quick Tour", exact: true })
       .click();
+    await settings.keyboard.press("Escape");
+    await expect(settings.getByRole("dialog")).toHaveCount(0);
+    await settings.getByRole("button", { name: "Quick Tour", exact: true }).click();
+    await settings.keyboard.press("ArrowRight");
+    await expect(settings.getByRole("progressbar", { name: "Tour progress" })).toHaveAttribute("aria-valuenow", "2");
+    await expect(settings.getByRole("button", { name: "← Back", exact: true })).toBeEnabled();
+    await settings.keyboard.press("ArrowLeft");
+    await expect(settings.getByRole("progressbar", { name: "Tour progress" })).toHaveAttribute("aria-valuenow", "1");
     await settings
-      .getByRole("button", { name: /^Skip tour/ })
+      .getByRole("button", { name: /^Skip for now/ })
       .click();
     await expect(settings.getByRole("dialog")).toHaveCount(0);
+    const createHelp = settings.getByRole("button", { name: "Help: Create profile" });
+    const profileOptions = settings.getByLabel("Active profile", { exact: true }).locator("option");
+    await createHelp.focus();
+    await settings.keyboard.press("Enter");
+    await expect(createHelp).toHaveAttribute("aria-expanded", "true");
+    const createPopover = settings.getByRole("tooltip");
+    await expect(createPopover).toContainText("Start a separate profile");
+    const popoverBox = await createPopover.boundingBox();
+    const viewport = settings.viewportSize()!;
+    expect(popoverBox).not.toBeNull();
+    expect(popoverBox!.x).toBeGreaterThanOrEqual(0);
+    expect(popoverBox!.x + popoverBox!.width).toBeLessThanOrEqual(viewport.width);
+    expect(await profileOptions.count()).toBe(1);
+    await settings.keyboard.press("Escape");
+    await expect(createHelp).toBeFocused();
+    await expect(createHelp).toHaveAttribute("aria-expanded", "false");
+    await settings.getByRole("button", { name: "Help: Active profile" }).click();
+    await expect(settings.getByRole("tooltip")).toContainText("Choose which saved profile");
+    await settings.getByRole("button", { name: "Job Profiles" }).click();
+    await expect(settings.getByRole("tooltip")).toHaveCount(0);
+    await settings.getByRole("button", { name: "+ New profile" }).click();
+    await expect(settings.getByLabel("Profile name", { exact: true })).toHaveValue("New profile");
     await settings.getByRole("button", { name: "Expand all sections", exact: true }).click();
     await settings
       .getByLabel("Profile name", { exact: true })
@@ -114,7 +145,7 @@ test("unpacked extension saves profile, previews and fills local form without su
       .getByRole("button", { name: "Save profile", exact: true })
       .click();
     await expect(settings.getByRole("status").filter({ hasText: "Saving changes" })).toBeVisible();
-    await expect(settings.getByLabel("Active profile")).toBeDisabled();
+    await expect(settings.getByLabel("Active profile", { exact: true })).toBeDisabled();
     await settings.screenshot({
       path: "test-results/settings-loading.png",
       fullPage: false,
@@ -127,7 +158,7 @@ test("unpacked extension saves profile, previews and fills local form without su
     await popup.setViewportSize({width:480,height:590});
     await popup.goto(`chrome-extension://${id}/index.html`);
     await page.bringToFront();
-    await popup.getByRole("button", { name: "Scan application form" }).click();
+    await popup.getByRole("button", { name: "Scan application form", exact: true }).click();
     await expect(popup.getByText("Review matches")).toBeVisible();
     for (const scrollTop of [0, 450, 100000]) {
       await popup.locator("main.popup").evaluate((element, top) => { element.scrollTop = top; }, scrollTop);
@@ -149,7 +180,7 @@ test("unpacked extension saves profile, previews and fills local form without su
       popup.locator(".match-repair").first().click(),
     ]);
     await repairPage.waitForURL(/settings\.html\?.*#profiles/);
-    await expect(repairPage.getByLabel("Active profile")).toBeEnabled();
+    await expect(repairPage.getByLabel("Active profile", { exact: true })).toBeEnabled();
     await repairPage.close();
     await page.bringToFront();
     await popup.getByRole("button", { name: /^All \d/ }).click();
@@ -159,7 +190,7 @@ test("unpacked extension saves profile, previews and fills local form without su
       .filter({ hasText: "Email address" })
       .getByRole("checkbox")
       .uncheck();
-    await popup.getByRole("button", { name: "Fill selected fields" }).click();
+    await popup.getByRole("button", { name: "Fill selected fields", exact: true }).click();
     await expect(popup.getByRole("status").filter({ hasText: "Filled" })).toBeVisible();
     await expect(page.locator("[name=fullName]")).toHaveValue("Asha Rao");
     await expect(page.locator("#floating-login")).toHaveValue(
@@ -235,7 +266,7 @@ test("unpacked extension saves profile, previews and fills local form without su
       .click();
     await expect(popup.getByRole("status").filter({ hasText: "Identity unlocked" })).toBeVisible();
     await page.bringToFront();
-    await popup.getByRole("button", { name: "Scan application form" }).click();
+    await popup.getByRole("button", { name: "Scan application form", exact: true }).click();
     const pan = popup
       .locator(".match")
       .filter({ hasText: "PAN number" })
@@ -243,14 +274,14 @@ test("unpacked extension saves profile, previews and fills local form without su
     await expect(pan).not.toBeChecked();
     await pan.check();
     await expect(
-      popup.getByRole("button", { name: "Fill selected fields" }),
+      popup.getByRole("button", { name: "Fill selected fields", exact: true }),
     ).toBeDisabled();
     await popup
       .getByLabel(
         "I confirm filling the selected PAN/Aadhaar fields on this page.",
       )
       .check();
-    await popup.getByRole("button", { name: "Fill selected fields" }).click();
+    await popup.getByRole("button", { name: "Fill selected fields", exact: true }).click();
     await expect(page.locator("[name=pan]")).toHaveValue("ABCDE1234F");
     await expect(page.locator("[name=aadhaar]")).toHaveValue("");
     await expect(
@@ -258,7 +289,7 @@ test("unpacked extension saves profile, previews and fills local form without su
     ).toHaveCount(0);
     // Existing data is protected, and edits made after preview are preserved.
     await page.bringToFront();
-    await popup.getByRole("button", { name: "Scan application form" }).click();
+    await popup.getByRole("button", { name: "Scan application form", exact: true }).click();
     const phone = popup
       .locator(".match")
       .filter({ hasText: /^Contact number/ })
@@ -266,23 +297,23 @@ test("unpacked extension saves profile, previews and fills local form without su
     await expect(phone).not.toBeChecked();
     await expect(phone).toBeDisabled();
     await page.locator("[name=phone]").clear();
-    await popup.getByRole("button", { name: "Scan application form" }).click();
+    await popup.getByRole("button", { name: "Scan application form", exact: true }).click();
     await expect(phone).toBeChecked();
     await page.locator("[name=phone]").fill("9999999999");
-    await popup.getByRole("button", { name: "Fill selected fields" }).click();
+    await popup.getByRole("button", { name: "Fill selected fields", exact: true }).click();
     await expect(popup.getByRole("alert")).toContainText("field changed");
     await expect(page.locator("[name=phone]")).toHaveValue("9999999999");
     // A changed destination invalidates the entire preview.
     await page.bringToFront();
     await page.locator("[name=phone]").clear();
-    await popup.getByRole("button", { name: "Scan application form" }).click();
+    await popup.getByRole("button", { name: "Scan application form", exact: true }).click();
     await popup
       .locator(".match")
       .filter({ hasText: /^Contact number/ })
       .getByRole("checkbox")
       .check();
     await page.goto("http://127.0.0.1:4174/test-form.html?step=2");
-    await popup.getByRole("button", { name: "Fill selected fields" }).click();
+    await popup.getByRole("button", { name: "Fill selected fields", exact: true }).click();
     await expect(popup.getByRole("alert")).toContainText("page changed");
     await expect(page.locator("[name=phone]")).toHaveValue("");
     await popup.screenshot({ path: "test-results/popup.png", fullPage: true });

@@ -232,6 +232,20 @@ describe("InPageWidget", () => {
     widget.destroy();
   });
 
+  it("reports verified resume attachment in the Quick Fill toast", async () => {
+    const onScan = vi.fn().mockReturnValue([mockMatch]);
+    const onFill = vi.fn().mockReturnValue({ filled: 1, errors: [], resumeAttached: true });
+    const onRequestProfiles = vi.fn().mockResolvedValue({ profiles: [mockProfile], activeProfileId: mockProfile.id });
+    const widget = new InPageWidget({ onScan, onFill, onRequestProfiles, onSelectProfile: vi.fn().mockResolvedValue(undefined) });
+    widget.init();
+
+    await widget.quickFill(mockProfile);
+
+    const host = mockBody.querySelector("#easyapply-host");
+    expect(host?.shadowRoot?.querySelector(".ea-toast")?.textContent).toContain("Saved resume attached and verified.");
+    widget.destroy();
+  });
+
   it("shows message when no fields are matched", async () => {
     const onScan = vi.fn().mockReturnValue([]);
     const onFill = vi.fn().mockReturnValue({ filled: 0, errors: [] });

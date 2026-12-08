@@ -21,8 +21,8 @@ test("profile drafts merge independent changes and dashboard updates live", asyn
     await page.getByRole("button", { name: "Expand all sections", exact: true }).click();
     await page.locator("#profile-email").fill("alex@example.com");
     page.once("dialog", dialog => dialog.dismiss());
-    await page.getByLabel("Active profile").selectOption(second.id);
-    await expect(page.getByLabel("Active profile")).toHaveValue(first.id);
+    await page.getByLabel("Active profile", {exact:true}).selectOption(second.id);
+    await expect(page.getByLabel("Active profile", {exact:true})).toHaveValue(first.id);
     await expect(page.locator("#profile-email")).toHaveValue("alex@example.com");
     await page.evaluate(async profileId => {
       const { profiles } = await chrome.storage.local.get("profiles");
@@ -34,9 +34,9 @@ test("profile drafts merge independent changes and dashboard updates live", asyn
     await expect(page.locator("#profile-city")).toHaveValue("Pune");
     await expect(page.locator("#profile-email")).toHaveValue("alex@example.com");
     // Save clears the dirty state, so normal switching needs no discard prompt.
-    await page.getByLabel("Active profile").selectOption(second.id);
+    await page.getByLabel("Active profile", {exact:true}).selectOption(second.id);
     await expect(page.locator("#profile-email")).toHaveValue("");
-    await page.getByLabel("Active profile").selectOption(first.id);
+    await page.getByLabel("Active profile", {exact:true}).selectOption(first.id);
     await page.locator("#profile-city").fill("Mumbai");
     await page.evaluate(async profileId => {
       const { profiles } = await chrome.storage.local.get("profiles");

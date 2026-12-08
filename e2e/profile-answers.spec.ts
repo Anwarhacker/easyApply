@@ -45,7 +45,7 @@ test("profile answers save independently, preserve failed drafts and never reuse
     await why.getByRole("textbox").fill("Unsaved change");
     await why.getByRole("button",{name:"Discard changes",exact:true}).click();
     await expect(why.getByRole("textbox")).toHaveValue("My React project demonstrates accessible form design.");
-    await page.getByLabel("Active profile").selectOption(second.id);
+    await page.getByLabel("Active profile", {exact:true}).selectOption(second.id);
     await about.getByRole("button",{name:/About you Add your answer/}).click();
     await expect(about.getByRole("textbox")).toHaveValue("");
     await about.getByRole("textbox").fill("My new backend summary.");
@@ -55,7 +55,7 @@ test("profile answers save independently, preserve failed drafts and never reuse
     await expect(about.getByRole("textbox")).toHaveValue("My new backend summary.");
     await expect(about).toContainText("Unsaved changes");
     await page.reload();
-    await expect(page.getByLabel("Active profile")).toHaveValue(second.id);
+    await expect(page.getByLabel("Active profile", {exact:true})).toHaveValue(second.id);
     await about.getByRole("button",{name:/About you Add your answer/}).click();
     await expect(about.getByRole("textbox")).toHaveValue("");
   } finally { await context.close(); }

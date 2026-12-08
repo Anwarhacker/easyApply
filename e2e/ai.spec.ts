@@ -466,42 +466,36 @@ test("AI drafts, provider boundary and changed-field protection", async () => {
     const offScan = await worker.evaluate(({id,values}) => chrome.tabs.sendMessage(id,{type:"detect",values}),{id:tabId,values:offValues});
     expect(offScan.matches.filter((m: {field:string;value:string}) => ["gender","raceEthnicity","veteranStatus","disabilityStatus"].includes(m.field)).every((m: {value:string;selected:boolean}) => !m.value && !m.selected)).toBe(true);
     await site.evaluate(() => {
-      document.body.innerHTML = '<form id="memory-form"><label>How did you hear about this position?<input id="referral"></label><button type="submit">Submit application</button></form>';
+      document.body.innerHTML = '<form id="memory-form"><label>Which code editor do you use?<input id="referral"></label><button type="submit">Submit application</button></form>';
       document.querySelector("form")!.addEventListener("submit", e => e.preventDefault());
     });
-    await site.locator("#referral").fill("Company website");
+    await site.locator("#referral").fill("Visual Studio Code");
     await site.getByRole("button",{name:"Submit application",exact:true}).click();
     const memoryToast = site.locator("#easyapply-memory-host");
-    await expect(memoryToast).toContainText("How did you hear about this position?");
+    await expect(memoryToast).toContainText("Which code editor do you use?");
     // Nothing is permanently saved until the user clicks Save.
     expect(await ui.evaluate(async () => (await chrome.storage.local.get("profiles")).profiles[0].customFieldAnswers)).toBeUndefined();
     await memoryToast.getByRole("button",{name:"Save",exact:true}).click();
     await expect(memoryToast).toHaveCount(0);
-    const remembered = await ui.evaluate(async () => (await chrome.storage.local.get("profiles")).profiles[0]);
-    expect(remembered.customFieldAnswers["How did you hear about this position?"]).toBe("Company website");
-    await site.evaluate(() => {document.body.innerHTML = '<label>HOW DID YOU HEAR ABOUT THIS POSITION<input id="next-referral"></label><label>How did you hear about this other position?<input id="different-referral"></label>';});
-    const memoryScan = await worker.evaluate(({id,profile}) => chrome.tabs.sendMessage(id,{type:"detect",profileId:profile.id,values:profile.values,customFieldAnswers:profile.customFieldAnswers}),{id:tabId,profile:remembered});
-    expect(memoryScan.matches.some((m: {remembered:boolean;selected:boolean}) => m.remembered && m.selected)).toBe(true);
-    await worker.evaluate(({id,scan}) => chrome.tabs.sendMessage(id,{type:"fill",scanId:scan.scanId,confirmSensitive:false,matches:scan.matches}),{id:tabId,scan:memoryScan});
-    await expect(site.locator("#next-referral")).toHaveValue("Company website");
-    await expect(site.locator("#different-referral")).toHaveValue("");
-    // An existing answer remains untouched, and another profile has no memory.
-    const otherMemoryScan = await worker.evaluate(({id,values}) => chrome.tabs.sendMessage(id,{type:"detect",values,customFieldAnswers:{}}),{id:tabId,values:remembered.values});
-    expect(otherMemoryScan.matches.every((m: {remembered:boolean}) => !m.remembered)).toBe(true);
-    await ui.reload();
-    await ui.getByRole("button", { name: "Expand all sections", exact: true }).click();
-    const memoryCard = ui.locator("section").filter({has:ui.getByRole("heading",{name:"Remembered field answers",exact:true})});
-    await expect(memoryCard.getByRole("textbox", { name: "How did you hear about this position?", exact: true })).toHaveValue("Company website");
-    await memoryCard.getByRole("button",{name:"Forget answer"}).click();
-    await ui.getByRole("button",{name:"Save profile",exact:true}).click();
-    await expect(ui.getByRole("button",{name:"Save profile",exact:true})).toBeEnabled();
-    await ui.reload();
-    await ui.getByRole("button", { name: "Expand all sections", exact: true }).click();
-    await expect(memoryCard).toContainText("No remembered answers yet");
+    const savedLearning = await ui.evaluate(async () => {
+      const [{profiles}, library] = await Promise.all([
+        chrome.storage.local.get("profiles"),
+        chrome.storage.local.get("easyapply.answer-library"),
+      ]);
+      return {profile:profiles[0], answers:library["easyapply.answer-library"] ?? []};
+    });
+    expect(savedLearning.profile.customFieldAnswers).toBeUndefined();
+    expect(savedLearning.answers.find((item: {question:string}) => item.question === "Which code editor do you use?"))
+      .toMatchObject({answer:"Visual Studio Code",source:"learned",verification:"user-approved"});
+    await site.evaluate(() => {document.body.innerHTML = '<label>Which code editor do you use?<input id="next-referral"></label>';});
+    const suggestionScan = await worker.evaluate(({id,profile,answerLibrary}) => chrome.tabs.sendMessage(id,{type:"detect",profileId:profile.id,values:profile.values,answerLibrary}),{id:tabId,profile:savedLearning.profile,answerLibrary:savedLearning.answers});
+    const learnedSuggestion = suggestionScan.matches.find((match: {answerSuggestions?:{question:string}[]}) => match.answerSuggestions?.some(answer => answer.question === "Which code editor do you use?"));
+    expect(learnedSuggestion?.selected).toBe(false);
+    expect(learnedSuggestion?.answerSuggestions?.[0]?.answer).toBe("Visual Studio Code");
     // Pending suggestions can be dismissed without storing an answer.
-    await ui.evaluate(async () => {const {profiles} = await chrome.storage.local.get("profiles"); await chrome.runtime.sendMessage({type:"memory-stage",profileId:profiles[0].id,candidate:{question:"How did you hear about this position?",answer:"Referral"}});});
-    await worker.evaluate(({id,profile}) => chrome.tabs.sendMessage(id,{type:"detect",profileId:profile.id,values:profile.values}),{id:tabId,profile:remembered});
-    await expect(memoryToast).toContainText("Referral");
+    await ui.evaluate(async () => {const {profiles} = await chrome.storage.local.get("profiles"); await chrome.runtime.sendMessage({type:"memory-stage",profileId:profiles[0].id,candidate:{question:"Which code editor do you use?",answer:"JetBrains Rider"}});});
+    await worker.evaluate(({id,profile}) => chrome.tabs.sendMessage(id,{type:"detect",profileId:profile.id,values:profile.values}),{id:tabId,profile:savedLearning.profile});
+    await expect(memoryToast).toContainText("JetBrains Rider");
     await memoryToast.getByRole("button",{name:"Dismiss",exact:true}).click();
     await expect(memoryToast).toHaveCount(0);
     expect(await ui.evaluate(async () => Object.keys((await chrome.storage.local.get("profiles")).profiles[0].customFieldAnswers ?? {}).length)).toBe(0);

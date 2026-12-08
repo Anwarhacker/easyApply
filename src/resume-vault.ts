@@ -93,7 +93,15 @@ export async function getStoredResumeDirect(
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readonly");
       const req = tx.objectStore(STORE_NAME).get(profileId || "default");
-      tx.oncomplete = () => resolve(req.result ? (req.result as StoredResume) : null);
+      tx.oncomplete = () => {
+        if (!req.result) { resolve(null); return; }
+        // `id` is the object-store key, not part of StoredResume's public
+        // shape. Returning it here made exported resumes fail strict backup
+        // validation and caused import verification to compare unequal data.
+        const resume = { ...req.result } as StoredResume & { id?: string };
+        delete resume.id;
+        resolve(resume);
+      };
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("Resume loading was interrupted. Please retry."));
     });

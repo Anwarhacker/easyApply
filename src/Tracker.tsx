@@ -3,6 +3,7 @@ import { useLocalDate } from "./use-local-date";
 import type { Application } from "./model";
 import { applicationSchema } from "./security";
 import { applicationStatuses, filterApplications, followUpDue, localDate } from "./application-tracker";
+import { InfoButton } from "./InfoButton";
 
 export function Tracker({ apps, update, initialDueOnly = false }: { apps: Application[]; update: (next: Application[], baseline: Application[]) => Promise<void>; initialDueOnly?: boolean }) {
   const empty = (): Application => ({ id: crypto.randomUUID(), company: "", position: "", url: "", appliedDate: localDate(), followUpDate: "", status: "Applied", resume: "", notes: "" });
@@ -40,8 +41,8 @@ export function Tracker({ apps, update, initialDueOnly = false }: { apps: Applic
 
   return <section className="card tracker">
     <div className="tracker-heading">
-      <div><h2>Application Tracker</h2><p>Your applications, next steps, and follow-ups in one place.</p></div>
-      <button type="button" className="primary" disabled={saving || editorOpen} onClick={() => openEditor()}>+ Add application</button>
+      <div><h2 className="help-inline">Application Tracker<InfoButton label="Application tracker" content="Review records, update statuses, and manage follow-up dates. Detected submissions may create a record, but you still need to verify employer confirmation." /></h2><p>Your applications, next steps, and follow-ups in one place.</p></div>
+      <div className="help-inline"><button type="button" className="primary" disabled={saving || editorOpen} onClick={() => openEditor()}>+ Add application</button><InfoButton label="Add application" content="Create a tracker record manually. It stays in this Chrome profile and does not send follow-up notifications." /></div>
     </div>
     <div className="tracker-overview" aria-label="Application overview">
       <div><strong>{apps.length}</strong><span>Total applications</span></div>
@@ -61,13 +62,13 @@ export function Tracker({ apps, update, initialDueOnly = false }: { apps: Applic
         if (!result.success) { setError("Check company, position, dates and the application URL. Use a full http or https URL."); return; }
         void persist([...editorBaseline.current.filter(app => app.id !== draft.id), result.data], editing ? "Application updated on this device." : "Application saved to this device.", () => { setDraft(empty()); setEditorOpen(false); }, editorBaseline.current);
       }}>
-        <h3>{editing ? "Edit application" : "Add application"}</h3>
+        <h3 className="help-inline">{editing ? "Edit application" : "Add application"}<InfoButton label="Application record" content="Save or update the company, role, status, dates, and notes for your own tracking. Review details before saving." /></h3>
         <div className="grid">
           <label>Company<input ref={companyInput} required maxLength={200} value={draft.company} onChange={event => setDraft({ ...draft, company: event.target.value })} /></label>
           <label>Position<input required maxLength={200} value={draft.position} onChange={event => setDraft({ ...draft, position: event.target.value })} /></label>
           <label>Application URL<input type="url" maxLength={2048} placeholder="https://…" value={draft.url} onChange={event => setDraft({ ...draft, url: event.target.value })} /></label>
           <label>Applied Date<input required type="date" value={draft.appliedDate} onChange={event => setDraft({ ...draft, appliedDate: event.target.value })} /></label>
-          <label>Status<select aria-label="Application status" value={draft.status} onChange={event => setDraft({ ...draft, status: event.target.value })}>{applicationStatuses.map(value => <option key={value}>{value}</option>)}</select></label>
+          <div className="help-inline"><label>Status<select aria-label="Application status" value={draft.status} onChange={event => setDraft({ ...draft, status: event.target.value })}>{applicationStatuses.map(value => <option key={value}>{value}</option>)}</select></label><InfoButton label="Application status" content="Choose the current stage for this tracker record. Changing it updates your local history only." /></div>
           <label>Follow-up date<input type="date" value={draft.followUpDate || ""} onChange={event => setDraft({ ...draft, followUpDate: event.target.value })} /></label>
           <label>Resume used<input maxLength={500} value={draft.resume} onChange={event => setDraft({ ...draft, resume: event.target.value })} /></label>
           <label>Notes / next step<textarea aria-label="Notes / next step" rows={3} maxLength={10000} placeholder="Interview details, recruiter contact, or your next step…" value={draft.notes} onChange={event => setDraft({ ...draft, notes: event.target.value })} /></label>
@@ -94,10 +95,10 @@ export function Tracker({ apps, update, initialDueOnly = false }: { apps: Applic
           {/^https?:\/\//.test(app.url) && <a href={app.url} target="_blank" rel="noreferrer">View application page ↗</a>}
         </div>
         <div className="tracker-record-actions">
-          <label>Status<select aria-label={`Status for ${app.position} at ${app.company}`} value={app.status} disabled={editorOpen} onChange={event => void persist(apps.map(item => item.id === app.id ? { ...item, status: event.target.value } : item), `Status updated for ${app.company}.`)}>{applicationStatuses.map(value => <option key={value}>{value}</option>)}</select></label>
-          <button type="button" disabled={editorOpen} onClick={() => openEditor(app)}>Edit</button>
+          <div className="help-inline"><label>Status<select aria-label={`Status for ${app.position} at ${app.company}`} value={app.status} disabled={editorOpen} onChange={event => void persist(apps.map(item => item.id === app.id ? { ...item, status: event.target.value } : item), `Status updated for ${app.company}.`)}>{applicationStatuses.map(value => <option key={value}>{value}</option>)}</select></label><InfoButton label="Application status" content="Change this record's status in your local tracker. It does not contact the employer." /></div>
+          <div className="help-inline"><button type="button" disabled={editorOpen} onClick={() => openEditor(app)}>Edit</button><InfoButton label="Edit application record" content="Change this record's details, dates, status, or notes." /></div>
           {app.followUpDate && <button type="button" disabled={editorOpen} onClick={() => void persist(apps.map(item => item.id === app.id ? { ...item, followUpDate: "" } : item), "Follow-up marked complete.")}>Complete follow-up</button>}
-          <button type="button" className="danger" disabled={editorOpen} onClick={() => void persist(apps.filter(item => item.id !== app.id), "Application deleted. You can undo the last deletion while this tracker is open.", () => setDeleted(app))}>Delete</button>
+          <div className="help-inline"><button type="button" className="danger" disabled={editorOpen} onClick={() => void persist(apps.filter(item => item.id !== app.id), "Application deleted. You can undo the last deletion while this tracker is open.", () => setDeleted(app))}>Delete</button><InfoButton label="Delete application record" content="Remove this record from the tracker. You can use Undo while this tracker remains open to restore the last deletion." /></div>
         </div>
       </article>)}
     </fieldset>

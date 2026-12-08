@@ -370,6 +370,18 @@ describe("matchSelectOption", () => {
       { value: "b", text: "6-10 LPA" },
     ], "expectedSalary")).toBeNull();
   });
+
+  it("rejects ambiguous doctorate, diploma, and backlog option matches", () => {
+    expect(matchSelectOption("doctoral study", [
+      {value:"a",text:"Doctorate"},{value:"b",text:"Doctoral degree"},
+    ], "degree")).toBeNull();
+    expect(matchSelectOption("Diploma in Mechanical Engineering", [
+      {value:"a",text:"Diploma"},{value:"b",text:"Polytechnic Diploma"},
+    ], "degree")).toBeNull();
+    expect(matchSelectOption("2", [
+      {value:"a",text:"1-3 backlogs"},{value:"b",text:"2-4 backlogs"},
+    ], "backlogs")).toBeNull();
+  });
 });
 
 it("matches calling codes exactly, not longer prefixes", () => {

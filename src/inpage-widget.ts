@@ -17,7 +17,7 @@ export interface InPageWidgetOptions {
   onFill: (
     matches: Match[],
     scanId: string,
-  ) => Promise<{ filled: number; errors: string[] }> | { filled: number; errors: string[] };
+  ) => Promise<{ filled: number; errors: string[]; resumeAttached?: boolean }> | { filled: number; errors: string[]; resumeAttached?: boolean };
   onRequestProfiles: () => Promise<{ profiles: Profile[]; activeProfileId: string }>;
   onSelectProfile: (id: string) => Promise<void>;
 }
@@ -900,10 +900,10 @@ export class InPageWidget {
       this.lastReport = { ...this.lastReport, filled: result.filled, items: [...result.errors, ...remaining] };
 
       if (result.errors.length) {
-        this.showToast(`Filled ${result.filled} fields; ${result.errors.length} need review. ${result.errors[0]}`, "error");
+        this.showToast(`Filled ${result.filled} fields.${result.resumeAttached ? " Saved resume attached and verified." : ""} ${result.errors.length} need review. ${result.errors[0]}`, "error");
       } else if (result.filled > 0) {
         const skipped = matches.filter(m => !m.selected && m.kind !== "file").length;
-        this.showToast(`Filled ${result.filled} field${result.filled === 1 ? "" : "s"}.${skipped ? ` ${skipped} skipped; open Quick Fill for details.` : " Review before submitting."}`, "success");
+        this.showToast(`Filled ${result.filled} field${result.filled === 1 ? "" : "s"}.${result.resumeAttached ? " Saved resume attached and verified." : ""}${skipped ? ` ${skipped} skipped; open Quick Fill for details.` : " Review before submitting."}`, "success");
       } else {
         this.showToast("No fields updated.", "info");
       }

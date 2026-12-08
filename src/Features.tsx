@@ -1,118 +1,52 @@
 import { useState } from "react";
 
-const features = [
-  [
-    "Resume ↔ Job Match",
-    "Read the current job description, location and salary. Compare a saved or selected PDF/TXT resume to detected skills and keywords, with evidence and qualifications to review. Analysis stays local.",
-  ],
-  [
-    "Smart fill prompt",
-    "Choose a target role and copy a prompt to use in ChatGPT with your resume. Review its suggested answers and enter them in Settings yourself.",
-  ],
-  [
-    "Multiple job profiles",
-    "Create, edit, select, and delete profiles for different roles in Settings.",
-  ],
-  [
-    "Personal and contact details",
-    "Save your name, email, mobile, addresses, date of birth, and other application details.",
-  ],
-  [
-    "Education and fresher details",
-    "Keep school, diploma, degree, university, marks, graduation, backlog, and education-gap information together.",
-  ],
-  [
-    "Skills, projects, and experience",
-    "Store technologies, projects, certifications, internships, work experience, and online profile links.",
-  ],
-  [
-    "Job preferences and answers",
-    "Save preferred roles, locations, salary expectations, availability, relocation preferences, and common application answers.",
-  ],
-  [
-    "Scan application forms",
-    "Detect supported visible inputs, text areas, dropdowns, radio buttons, and checkboxes using their labels and other field information.",
-  ],
-  [
-    "Review before filling",
-    "Preview detected matches and choose individual fields. Unknown fields stay unfilled; populated fields are skipped by default.",
-  ],
-  [
-    "Careful form filling",
-    "Fill selected fields and notify common web frameworks of changes. Changed fields and outdated previews require review or a new scan. Forms are never submitted automatically.",
-  ],
-  [
-    "Encrypted identity vault",
-    "Keep PAN and Aadhaar separately encrypted with a vault passphrase. Unlock when needed and confirm before filling. Identity locks automatically after two minutes.",
-  ],
-  [
-    "Sensitive-answer review",
-    "Legal and other sensitive matches require deliberate selection. Never store passwords, OTPs, UPI PINs, or banking credentials.",
-  ],
-  [
-    "Saved info and custom entries",
-    "View saved profile data, add your own title and value, edit or delete entries, and search titles or values. Custom entries are for manual copying.",
-  ],
-  [
-    "One-click copy and download",
-    "Copy individual values or all saved info, or download a text file. Encrypted vault contents are excluded; exported information is plain text.",
-  ],
-  [
-    "Application tracker",
-    "Track applications, change statuses, record follow-up dates, filter due items, and undo the last deletion in Settings.",
-  ],
-  [
-    "Resume attachments",
-    "Save a resume locally and attach it to supported empty Resume/CV inputs. Scanning can attach your saved resume; other documents remain manual.",
-  ],
-  [
-    "Local storage and clear feedback",
-    "Keep saved data in this Chrome profile, with loading states, validation, and error messages. No developer backend or cloud sync. Optional AI generation sends selected career context to Groq after consent.",
-  ],
-  [
-    "Compatibility guidance",
-    "Review filled values before submitting. Embedded forms, custom controls, and scanned resumes may need manual entry.",
-  ],
-] as const;
+type Feature = { icon: string; title: string; description: string; status?: "Available" | "Optional"; href?: string };
+const groups: { title: string; features: Feature[] }[] = [
+  { title: "Smart autofill", features: [
+    { icon: "⌕", title: "Scan supported fields", description: "Find visible text fields, dropdowns, radio buttons, and checkboxes using their labels and field details." },
+    { icon: "↔", title: "Review every match", description: "Preview matches from your profile and saved answers. Low-confidence matches start unchecked; unknown fields stay unfilled." },
+    { icon: "✓", title: "Fill with care", description: "Choose which values to fill. Existing values are skipped by default, and easyApply never submits an application." },
+  ] },
+  { title: "Your information, ready to reuse", features: [
+    { icon: "▤", title: "Job profiles", description: "Keep separate profiles for different roles, with personal, education, experience, and preference details.", href: "profiles" },
+    { icon: "✳", title: "Answer Library", description: "Search and organize reusable answers. Review suggestions, then edit, remove, or select an answer for a form.", href: "answers" },
+    { icon: "⌁", title: "Learned answers", status: "Optional", description: "Choose whether easyApply prompts to save new answers or learns ordinary answers automatically. Review changed answers; matching uses similar verified question text.", href: "profiles" },
+  ] },
+  { title: "Stay organized and in control", features: [
+    { icon: "▦", title: "Application tracker", description: "Review application records, update statuses, and manage follow-up dates. Detected submissions still need your confirmation.", href: "tracker" },
+    { icon: "⇧", title: "Backup & restore", description: "Export selected data to JSON. Validate and preview changes before merging or replacing supported categories.", href: "backup" },
+    { icon: "◇", title: "Privacy by design", description: "Profiles and tracker records stay in your Chrome profile. Only PAN and Aadhaar in the dedicated identity vault are encrypted.", href: "privacy" },
+  ] },
+];
+
+function openSettings(tab: string) {
+  if (tab === "privacy") {
+    void chrome.tabs.create({ url: chrome.runtime.getURL("privacy.html") });
+    return;
+  }
+  void chrome.tabs.create({ url: chrome.runtime.getURL(`settings.html?tab=${tab}`) });
+}
 
 export function Features() {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="features">
-      <button
-        type="button"
-        className="highlight-action wide"
-        aria-expanded={open}
-        aria-controls="features-list"
-        onClick={() => setOpen(!open)}
-      >
-        {open ? "Hide features" : "Explore all features"}
-      </button>
-      {open && (
-        <section
-          id="features-list"
-          className="card feature-list"
-          aria-labelledby="features-heading"
-        >
-          <h2 id="features-heading">Everything in easyApply</h2>
-          <p>
-            Choose a profile to scan a page. Open Settings to manage profiles,
-            Identity, and Tracker, or Saved info to copy your details.
-          </p>
-          <dl>
-            {features.map(([title, description]) => (
-              <div key={title}>
-                <dt>{title}</dt>
-                <dd>{description}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="footnote">
-            Some custom widgets, embedded forms, and multi-step sites need
-            manual entry. Review the page before submitting yourself.
-          </p>
-        </section>
-      )}
+  const [expanded, setExpanded] = useState(false);
+  return <section className="features" id="features" aria-labelledby="features-title">
+    <header className="features-hero">
+      <div className="features-hero-copy">
+        <span className="features-kicker"><span aria-hidden="true">✦</span> YOUR JOB SEARCH, SIMPLIFIED</span>
+        <h2 id="features-title">Your Job Search.<br /><span>Simplified.</span></h2>
+        <p>Reuse your application details, review supported form fields, and stay in control at every step.</p>
+        <div className="features-actions">
+          <button type="button" className="features-primary" onClick={() => window.dispatchEvent(new CustomEvent("easyapply:open-tour"))}>Take the Quick Tour <span aria-hidden="true">→</span></button>
+          <a className="features-secondary" href="#feature-groups">Explore features</a>
+        </div>
+      </div>
+      <div className="features-visual" aria-hidden="true"><div className="features-orbit orbit-one"/><div className="features-orbit orbit-two"/><div className="features-product-mark">e<span>A</span></div><div className="features-float-card"><span>Application review</span><strong><i/> Ready when you are</strong></div></div>
+    </header>
+    <div className="features-list-heading" id="feature-groups">
+      <div><span className="features-kicker">MADE FOR YOUR WORKFLOW</span><h3>Everything you need to apply with confidence</h3></div>
+      <button type="button" className="features-toggle" aria-expanded={expanded} aria-controls="features-grid" onClick={() => setExpanded(value => !value)}>{expanded ? "Show less" : "Explore features"} <span aria-hidden="true">{expanded ? "−" : "+"}</span></button>
     </div>
-  );
+    {expanded && <div id="features-grid" className="features-groups">{groups.map(group => <section className="feature-group" key={group.title}><h4>{group.title}</h4><div className="feature-grid">{group.features.map(feature => <article className="feature-card" key={feature.title}><div className="feature-card-top"><span className="feature-icon" aria-hidden="true">{feature.icon}</span><span className="feature-status">{feature.status ?? "Available"}</span></div><h5>{feature.title}</h5><p>{feature.description}</p>{feature.href && <button type="button" className="feature-link" onClick={() => openSettings(feature.href!)}>Learn more <span aria-hidden="true">↗</span></button>}</article>)}</div></section>)}</div>}
+    <p className="features-trust-note"><span aria-hidden="true">ⓘ</span> You review what gets filled and submit applications yourself. Optional AI answer generation sends selected career context to Groq only when you enable it and request generation.</p>
+  </section>;
 }

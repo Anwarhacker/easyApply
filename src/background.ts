@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { memoryCandidateSchema, questionKey, rememberedAnswer } from "./field-memory";
-import { saveProfiles } from "./storage";
+import { getAnswerLibrary, saveAnswer, saveOrUpdateLearnedAnswer } from "./answer-library";
 import { setPageDate } from "./date-picker";
 import { handleAIMessage, isTrustedAIClient } from "./ai-provider";
 import { readData, restrictStorage, saveActiveProfile, recordApplication } from "./storage";
+import { profileSchema } from "./model";
 import { connectToPage, connectionError, withTimeout } from "./connection";
 import {
   getStoredResumeDirect,
@@ -122,21 +123,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const key = `easyapply.memory.pending:${profileId}`;
       if (message.type === "memory-stage") {
         const candidate = memoryCandidateSchema.parse(message.candidate);
-        if (rememberedAnswer(candidate.question, profile.customFieldAnswers ?? {}) === candidate.answer) return {candidate:null};
+        const existingAnswers = (await getAnswerLibrary()).filter(answer => questionKey(answer.question) === questionKey(candidate.question));
+        if (existingAnswers.length > 1) throw Error("More than one saved answer matches this question. Resolve duplicates in the Answer Library first.");
+        const legacyQuestions = Object.keys(profile.customFieldAnswers ?? {}).filter(question => questionKey(question) === questionKey(candidate.question));
+        const remembered = rememberedAnswer(candidate.question, profile.customFieldAnswers ?? {});
+        if (remembered === candidate.answer || (!legacyQuestions.length && existingAnswers[0]?.answer === candidate.answer)) return {candidate:null};
         const automaticallySaved = await navigator.locks.request("easyapply-field-memory", async () => {
           const modeKey = `easyapply.learning:${profileId}`;
           if ((await chrome.storage.local.get(modeKey))[modeKey] !== true) return false;
           const current = await readData();
           const target = current.profiles.find(p => p.id === profileId);
           if (!target || current.activeProfileId !== profileId) throw Error("The selected profile changed. Scan again before learning answers.");
-          const answers = {...target.customFieldAnswers};
-          // New facts can be learned automatically; changed facts require review.
-          if (Object.keys(answers).some(label => questionKey(label) === questionKey(candidate.question))) return false;
-          if (Object.keys(answers).length >= 100) throw Error("Your answer memory is full. Remove an answer in Settings first.");
-          answers[candidate.question] = candidate.answer;
-          target.customFieldAnswers = answers;
-          target.customFieldAnswerKinds = { ...target.customFieldAnswerKinds, [candidate.question]: candidate.kind };
-          await saveProfiles(current.profiles);
+          // A changed answer always requires explicit review, even if auto-learning is enabled.
+          if (existingAnswers.some(answer => questionKey(answer.question) === questionKey(candidate.question)) || Object.keys(target.customFieldAnswers ?? {}).some(label => questionKey(label) === questionKey(candidate.question))) return false;
+          await saveAnswer({question:candidate.question,answer:candidate.answer,category:"general",tags:["learned"],roleTypes:[target.title],favorite:false,fieldType:candidate.kind,source:"learned",confidence:0.8,verification:"user-approved"});
           return true;
         });
         if (automaticallySaved) return {saved:true, question:candidate.question, profileId, title:profile.title};
@@ -156,15 +156,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const current = await readData();
           const target = current.profiles.find(p => p.id === profileId);
           if (!target) throw Error("This profile was deleted.");
-          const answers = { ...target.customFieldAnswers };
-          const kinds = { ...target.customFieldAnswerKinds };
-          for (const label of Object.keys(answers)) if (questionKey(label) === questionKey(candidate.question)) delete answers[label];
-          for (const label of Object.keys(kinds)) if (questionKey(label) === questionKey(candidate.question)) delete kinds[label];
-          answers[candidate.question] = candidate.answer;
-          target.customFieldAnswers = answers;
-          kinds[candidate.question] = candidate.kind;
-          target.customFieldAnswerKinds = kinds;
-          await saveProfiles(current.profiles);
+          const contextRole = target.title;
+          const legacyEntries = Object.entries(target.customFieldAnswers ?? {}).filter(([question]) => questionKey(question) === questionKey(candidate.question));
+          const previousAnswers = [...new Set(legacyEntries.map(([, answer]) => answer).filter(answer => answer !== candidate.answer))].slice(-10);
+          const extraStorageWrites: Record<string, unknown> = {};
+
+          // Keep the old profile-specific copy in sync so it cannot shadow the
+          // newly reviewed library answer on the next scan. Collapse normalized
+          // duplicate labels to one canonical entry while preserving old values
+          // in the Answer Library's previous-answer history.
+          if (legacyEntries.length) {
+            const customFieldAnswers = { ...(target.customFieldAnswers ?? {}) };
+            for (const [question] of legacyEntries) delete customFieldAnswers[question];
+            customFieldAnswers[candidate.question] = candidate.answer;
+            const customFieldAnswerKinds = { ...(target.customFieldAnswerKinds ?? {}) };
+            for (const question of Object.keys(customFieldAnswerKinds)) {
+              if (questionKey(question) === questionKey(candidate.question)) delete customFieldAnswerKinds[question];
+            }
+            customFieldAnswerKinds[candidate.question] = candidate.kind;
+            const nextProfile = { ...target, customFieldAnswers, customFieldAnswerKinds };
+            extraStorageWrites.profiles = z.array(profileSchema).max(100).parse(current.profiles.map(profile => profile.id === profileId ? nextProfile : profile));
+          }
+          await saveOrUpdateLearnedAnswer({question:candidate.question,answer:candidate.answer,category:"general",tags:["learned"],roleTypes:[contextRole],favorite:false,fieldType:candidate.kind,source:"learned",confidence:0.8,verification:"user-approved",previousAnswers},extraStorageWrites);
         });
       }
       await chrome.storage.session.remove(key);

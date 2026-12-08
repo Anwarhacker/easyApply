@@ -142,7 +142,7 @@ export type Match = {
   confidence?: number;
   evidence?: string[];
   answerId?: string;
-  answerSuggestions?: { id: string; question: string; answer: string; category: string; score: number; reasons: string[] }[];
+  answerSuggestions?: { id: string; question: string; answer: string; value?: string; category: string; score: number; confidence: number; verification: string; source: string; reasons: string[] }[];
   remembered?: boolean;
   id: string;
   label: string;

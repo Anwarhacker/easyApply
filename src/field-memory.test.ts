@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { questionKey, safeMemoryQuestion, rememberedAnswer, rememberedAnswerKind, customFieldAnswersSchema, customFieldAnswerKindsSchema, mergeRememberedAnswers } from "./field-memory";
+import { questionKey, safeMemoryQuestion, rememberedAnswer, rememberedAnswerKind, customFieldAnswersSchema, customFieldAnswerKindsSchema, mergeRememberedAnswers, memoryControlKindFor } from "./field-memory";
 import { blankProfile, profileSchema } from "./model";
 it("normalizes typography without losing conditions or negation", () => {
   expect(questionKey(" How did you hear about us? ")).toBe("how did you hear about us");
@@ -36,6 +36,14 @@ it("stores and retrieves the learned control type for a question", () => {
   expect(customFieldAnswerKindsSchema.safeParse(kinds).success).toBe(true);
   expect(rememberedAnswerKind("Preferred collaboration tool", kinds)).toBe("select");
   expect(rememberedAnswerKind("Preferred development tool", kinds)).toBe("");
+});
+
+it.each([
+  ["INPUT","radio","radio"], ["INPUT","text","text"], ["INPUT","search","text"],
+  ["INPUT","url","text"], ["INPUT","number","text"], ["TEXTAREA","","textarea"], ["SELECT","","select"],
+  ["INPUT","checkbox",""], ["INPUT","email",""], ["INPUT","password",""], ["BUTTON","",""],
+] as const)("maps supported %s/%s controls to the persisted memory kind",(tag,type,expected)=>{
+  expect(memoryControlKindFor(tag,type)).toBe(expected);
 });
 
 it("retains newly learned answers while applying deliberate edits and removals", () => {

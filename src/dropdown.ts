@@ -134,6 +134,11 @@ function matchCategory<T extends { text: string; value: string }>(answer: string
   return matches.length === 1 ? matches[0] : null;
 }
 
+function uniqueOption<T>(options:T[], predicate:(option:T)=>boolean):{match:T|null;found:boolean} {
+  const matches=options.filter(predicate);
+  return {match:matches.length===1?matches[0]:null,found:matches.length>0};
+}
+
 export function isDropdownControl(el: Element): boolean {
   if (typeof HTMLSelectElement !== "undefined" && el instanceof HTMLSelectElement) return true;
   const tag = (el.tagName || "").toLowerCase();
@@ -385,12 +390,12 @@ export function matchSelectOption<T extends { value: string; text: string }>(
   if (field === "salutation") {
     const cleanSal = normTarget.replace(/\./g, "");
     const aliases = SALUTATION_MAP[cleanSal] || [normTarget];
-    const match = searchPool.find((o) => {
+    const {match,found} = uniqueOption(searchPool,(o) => {
       const v = normalize(o.value).replace(/\./g, "");
       const t = normalize(o.text).replace(/\./g, "");
       return aliases.some((a) => a.replace(/\./g, "") === v || a.replace(/\./g, "") === t);
     });
-    if (match) return match;
+    if (found) return match;
   }
 
   if (field === "country" || field === "nationality") {
@@ -421,7 +426,7 @@ export function matchSelectOption<T extends { value: string; text: string }>(
     // Use original targetValue (normalize strips "+") to get clean numeric code
     const cleanCode = targetValue.replace(/[^0-9]/g, "");
     if (cleanCode) {
-      const match = searchPool.find((o) => {
+      const {match,found} = uniqueOption(searchPool,(o) => {
         const v = o.value.replace(/[^0-9]/g, "");
         const t = o.text.replace(/[^0-9]/g, "");
         // Match exact digits OR "+91" pattern in option text/value
@@ -434,7 +439,7 @@ export function matchSelectOption<T extends { value: string; text: string }>(
           (normTarget.length > 0 && COUNTRY_MAP[normTarget] === normalize(o.value))
         );
       });
-      if (match) return match;
+      if (found) return match;
     }
   }
 
@@ -546,17 +551,17 @@ export function matchSelectOption<T extends { value: string; text: string }>(
       });
       if (matches.length) return matches.length === 1 ? matches[0] : null;
     } else if (isDoctorate) {
-      const match = searchPool.find((o) => {
+      const {match,found} = uniqueOption(searchPool,(o) => {
         const combined = normalize(o.text + " " + o.value);
         return /\b(doctorate|doctoral|ph\s*d)\b/i.test(combined);
       });
-      if (match) return match;
+      if (found) return match;
     } else if (isDiploma) {
-      const match = searchPool.find((o) => {
+      const {match,found} = uniqueOption(searchPool,(o) => {
         const combined = normalize(o.text + " " + o.value);
         return /\b(diploma|polytechnic)\b/i.test(combined);
       });
-      if (match) return match;
+      if (found) return match;
     }
   }
 
@@ -571,7 +576,7 @@ export function matchSelectOption<T extends { value: string; text: string }>(
 
     if (isZeroOrNo) {
       // 1. Exact "0", "None", "No Backlogs", "Nil", "Zero"
-      const match = searchPool.find((o) => {
+      const {match,found} = uniqueOption(searchPool,(o) => {
         const str = normalize(o.text + " " + o.value);
         return (
           str === "0" ||
@@ -580,29 +585,30 @@ export function matchSelectOption<T extends { value: string; text: string }>(
           /\b(none|nil|zero|no backlogs?|zero backlogs?|without backlogs?)\b/.test(str)
         );
       });
-      if (match) return match;
+      if (found) return match;
 
       // 2. Boolean "No" / "False" option
-      const boolMatch = searchPool.find((o) => {
+      const {match:boolMatch,found:boolFound} = uniqueOption(searchPool,(o) => {
         const str = normalize(o.text + " " + o.value);
         return /\b(no|false)\b/.test(str) && !/\b(yes|true)\b/.test(str);
       });
-      if (boolMatch) return boolMatch;
+      if (boolFound) return boolMatch;
     } else {
       const backlogNum = parseInt(normTarget, 10);
       if (!isNaN(backlogNum) && backlogNum > 0) {
         // 1. Exact numeric count
-        const exactMatch = searchPool.find((o) => {
+        const {match:exactMatch,found:exactFound} = uniqueOption(searchPool,(o) => {
           const str = normalize(o.text + " " + o.value);
+          if (/\d+\s*(?:[-–—]|to)\s*\d+/.test(str) || /\d+\s*(?:\+|plus|more|or more)/.test(str)) return false;
           return (
             str === String(backlogNum) ||
-            new RegExp(`\\b${backlogNum}\\b`).test(str)
+            new RegExp(`\\b${backlogNum}\\s+backlogs?\\b`).test(str)
           );
         });
-        if (exactMatch) return exactMatch;
+        if (exactFound) return exactMatch;
 
         // 2. Numeric range or "X+"
-        const rangeMatch = searchPool.find((o) => {
+        const {match:rangeMatch,found:rangeFound} = uniqueOption(searchPool,(o) => {
           const str = normalize(o.text + " " + o.value);
           const range = str.match(/(\d+)\s*(?:[-–—]|to)\s*(\d+)/);
           if (range) {
@@ -617,26 +623,26 @@ export function matchSelectOption<T extends { value: string; text: string }>(
           }
           return false;
         });
-        if (rangeMatch) return rangeMatch;
+        if (rangeFound) return rangeMatch;
 
         // 3. Boolean Yes/No style question: having active backlogs matches Yes / Active
-        const affirmativeMatch = searchPool.find((o) => {
+        const {match:affirmativeMatch,found:affirmativeFound} = uniqueOption(searchPool,(o) => {
           const str = normalize(o.text + " " + o.value);
           return (
             /\b(yes|true|have backlogs?|active backlogs?|has backlogs?)\b/.test(str) &&
             !/\b(no|false|none|nil|zero)\b/.test(str)
           );
         });
-        if (affirmativeMatch) return affirmativeMatch;
+        if (affirmativeFound) return affirmativeMatch;
       } else if (normTarget === "yes" || normTarget === "true") {
-        const affirmativeMatch = searchPool.find((o) => {
+        const {match:affirmativeMatch,found:affirmativeFound} = uniqueOption(searchPool,(o) => {
           const str = normalize(o.text + " " + o.value);
           return (
             /\b(yes|true|have backlogs?|active backlogs?|has backlogs?)\b/.test(str) &&
             !/\b(no|false|none|nil|zero)\b/.test(str)
           );
         });
-        if (affirmativeMatch) return affirmativeMatch;
+        if (affirmativeFound) return affirmativeMatch;
       }
     }
   }
@@ -653,39 +659,39 @@ export function matchSelectOption<T extends { value: string; text: string }>(
       const yr = yrMatch[1];
       const yrNum = parseInt(yr, 10);
       // Try exact year boundary match first (e.g. "2024" in "2024-2025")
-      let match = searchPool.find((o) => {
+      let {match,found} = uniqueOption(searchPool,(o) => {
         const str = o.value + " " + o.text;
         return new RegExp(`\\b${yr}\\b`).test(str);
       });
-      if (match) return match;
+      if (found) return match;
       // Try shortened academic year range: "2020-21" when target is "2020"
-      match = searchPool.find((o) => {
+      ({match,found} = uniqueOption(searchPool,(o) => {
         const str = o.value + " " + o.text;
         // Matches "2020-21", "2020-2021", "20-21"
         return new RegExp(`\\b${yr}\\s*[-–]\\s*(?:\\d{2}|${yrNum + 1})`).test(str) ||
           new RegExp(`\\b${String(yrNum - 1)}\\s*[-–]\\s*(?:\\d{2}|${yr})`).test(str);
-      });
-      if (match) return match;
+      }));
+      if (found) return match;
       // Try "Batch 2024", "2024 Passed Out", "Class of 2024" style
-      match = searchPool.find((o) => {
+      ({match,found} = uniqueOption(searchPool,(o) => {
         const str = (o.value + " " + o.text).toLowerCase();
         return str.includes(yr) && (
           str.includes("batch") || str.includes("pass") || str.includes("class") || str.includes("graduate")
         );
-      });
-      if (match) return match;
+      }));
+      if (found) return match;
     }
   }
 
   if (["yes", "no", "true", "false", "1", "0"].includes(normTarget)) {
     const boolKey = ["yes", "true", "1"].includes(normTarget) ? "yes" : "no";
     const aliases = BOOLEAN_MAP[boolKey];
-    const match = searchPool.find((o) => {
+    const {match,found} = uniqueOption(searchPool,(o) => {
       const v = normalize(o.value);
       const t = normalize(o.text);
       return aliases.includes(v) || aliases.includes(t);
     });
-    if (match) return match;
+    if (found) return match;
   }
 
   // Partial labels are safe only when every target word is present and the

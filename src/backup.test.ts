@@ -1,5 +1,20 @@
-import { describe, expect, it } from "vitest";
-import { parseBackup } from "./backup";
+import { describe, expect, it, vi } from "vitest";
+import { createBackup, parseBackup, importBackup, previewBackupImport, type Backup } from "./backup";
+import { savedAnswerSchema } from "./answer-library";
+import { blankProfile } from "./model";
+
+const resumeStore = vi.hoisted(() => ({ items:new Map<string, {name:string;size:number;type:string;dataBase64:string;updatedAt:string}>(), failBeforeNames:new Set<string>(), failAfterNames:new Set<string>() }));
+vi.mock("./resume-vault", () => ({
+  getStoredResumeDirect:async (id:string)=>resumeStore.items.get(id)??null,
+  listStoredResumeIdsDirect:async ()=>[...resumeStore.items.keys()],
+  saveStoredResumeItemDirect:async (id:string,item:{name:string;size:number;type:string;dataBase64:string;updatedAt:string})=>{
+    if(resumeStore.failBeforeNames.has(item.name) || item.name==="new.txt"&&!resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure");
+    resumeStore.items.set(id,item);
+    if(resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure after write");
+    return item;
+  },
+  deleteStoredResumeDirect:async (id:string)=>{resumeStore.items.delete(id);},
+}));
 
 function file(value: unknown, name="backup.json") {
   return new File([JSON.stringify(value)], name, {type:"application/json"});
@@ -13,14 +28,205 @@ describe("easyApply backup validation",()=>{
   it("rejects invalid JSON, the wrong app, and unsupported versions",async()=>{
     await expect(parseBackup(new File(["{"],"bad.json"))).rejects.toThrow("valid JSON");
     await expect(parseBackup(file({...empty,app:"other"}))).rejects.toThrow("not created by easyApply");
-    await expect(parseBackup(file({...empty,formatVersion:2}))).rejects.toThrow("version is not supported");
+    await expect(parseBackup(file({...empty,formatVersion:3}))).rejects.toThrow("version is not supported");
   });
   it("rejects missing and unknown data categories",async()=>{
     await expect(parseBackup(file({...empty,data:undefined}))).rejects.toThrow("missing its data object");
     await expect(parseBackup(file({...empty,data:{unexpected:[]}}))).rejects.toThrow("Unsupported data categories");
   });
+  it("rejects duplicate application IDs",async()=>{
+    const app={id:"duplicate",company:"Example Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const value={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[app,app]},metadata:{categories:["applications"],schemaVersion:1}};
+    await expect(parseBackup(file(value))).rejects.toThrow("Application IDs must be unique");
+  });
+  it("requires declared categories to exactly match the data and validates active profile references",async()=>{
+    await expect(parseBackup(file({...empty,metadata:{...empty.metadata,categories:["profiles"]}}))).rejects.toThrow("exactly match");
+    const profile=blankProfile();
+    await expect(parseBackup(file({...empty,data:{...empty.data,profiles:[profile],activeProfileId:"missing"}}))).rejects.toThrow("does not match any profile");
+  });
   it("rejects oversized and empty files",async()=>{
     await expect(parseBackup(new File([],"empty.json"))).rejects.toThrow("empty");
     await expect(parseBackup(new File(["x".repeat(20*1024*1024+1)],"large.json"))).rejects.toThrow("20 MB or smaller");
+  });
+
+  it("restores Chrome storage and the prior resume when an IndexedDB write fails",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const existingApplication={id:"app-old",company:"Existing Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const previous={name:"old.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,YQ==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const incoming={name:"new.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Yg==",updatedAt:"2026-10-09T00:00:00.000Z"};
+    resumeStore.items.clear(); resumeStore.items.set("p1",previous);
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:"p1",applications:[existingApplication]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(key=>typeof key==="string").map(key=>[key,storage[String(key)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[],resumes:{p1:incoming}},metadata:{categories:["applications","resumes"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"merge")).rejects.toThrow("Previous data was restored");
+    expect(storage.applications).toEqual([existingApplication]);
+    expect(resumeStore.items.get("p1")).toEqual(previous);
+    vi.unstubAllGlobals();
+  });
+  it("rejects an active profile that will not exist after import",async()=>{
+    const storage:Record<string,unknown>={profiles:[]};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values)}}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{activeProfileId:"missing"},metadata:{categories:["activeProfileId"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"merge")).rejects.toThrow("must refer to a profile");
+    expect(storage.activeProfileId).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+  it("rejects imports that would orphan profile-owned data when replacing profiles",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:"p1","custom:p1":[],"easyapply.learning:p1":true};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values),remove:async()=>{}}}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{profiles:[],activeProfileId:""},metadata:{categories:["profiles","activeProfileId"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("orphan custom information");
+    expect(storage.profiles).toEqual([profile]);
+    vi.unstubAllGlobals();
+  });
+  it("restores Chrome storage after a partial Chrome storage write failure",async()=>{
+    const existingApplication={id:"app-old",company:"Existing Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[],applications:[existingApplication]};
+    let failFirstWrite=true;
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async()=>({...storage}),
+      set:async(values:Record<string,unknown>)=>{Object.assign(storage,values);if(failFirstWrite){failFirstWrite=false;throw Error("simulated Chrome storage failure");}},
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[]},metadata:{categories:["applications"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Previous data was restored");
+    expect(storage.applications).toEqual([existingApplication]);
+    vi.unstubAllGlobals();
+  });
+  it("reports incomplete recovery when the Chrome storage snapshot cannot be restored",async()=>{
+    const existingApplication={id:"app-old",company:"Existing Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[],applications:[existingApplication]};
+    let writes=0;
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async()=>({...storage}),
+      set:async(values:Record<string,unknown>)=>{writes++;if(writes===1){Object.assign(storage,values);throw Error("partial primary write");}if(writes===2)throw Error("recovery write failed");Object.assign(storage,values);},
+      remove:async()=>{},
+    }}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[]},metadata:{categories:["applications"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Recovery was incomplete: Chrome storage recovery could not be verified");
+    vi.unstubAllGlobals();
+  });
+  it("makes repeated merges idempotent and replacement stays inside selected categories",async()=>{
+    const profile=blankProfile();
+    const existingApplication={id:"app-old",company:"Existing Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const incomingApplication={id:"app-new",company:"New Inc",position:"Designer",url:"",appliedDate:"2026-02-01",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:profile.id,applications:[existingApplication],"easyapply.answer-library":[]};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values),remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];}}}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[incomingApplication]},metadata:{categories:["applications"],schemaVersion:1}} as Backup;
+    expect(await previewBackupImport(backup,"merge")).toMatchObject({applications:{add:1,update:0,retain:1,remove:0}});
+    await importBackup(backup,"merge");
+    expect(await previewBackupImport(backup,"merge")).toMatchObject({applications:{add:0,update:0,retain:2,remove:0}});
+    await importBackup(backup,"merge");
+    expect(storage.applications).toEqual([existingApplication,incomingApplication]);
+    const partialReplace={...backup,data:{applications:[]}} as Backup;
+    await importBackup(partialReplace,"replace");
+    expect(storage.applications).toEqual([]);
+    expect(storage.profiles).toEqual([profile]);
+    expect(storage["easyapply.answer-library"]).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("replaces only the included Answer Library category and previews repeated imports accurately",async()=>{
+    const oldAnswer={id:"old-answer",question:"Old question?",answer:"Old answer",category:"general",tags:[],roleTypes:[],favorite:false,usageCount:0,createdAt:1,updatedAt:1};
+    const incoming={id:"new-answer",question:"New question?",answer:"New answer",category:"general",tags:[],roleTypes:[],favorite:false,usageCount:0,createdAt:2,updatedAt:2};
+    const profile=blankProfile();
+    const existingApplication={id:"keep-app",company:"Keep Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:profile.id,applications:[existingApplication],"easyapply.answer-library":[oldAnswer]};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values),remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];}}}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{answerLibrary:[incoming]},metadata:{categories:["answerLibrary"],schemaVersion:1}} as unknown as Backup;
+    expect(await previewBackupImport(backup,"replace")).toMatchObject({answerLibrary:{add:1,update:0,retain:0,remove:1}});
+    await importBackup(backup,"replace");
+    expect(storage["easyapply.answer-library"]).toEqual([savedAnswerSchema.parse(incoming)]);
+    expect(storage.profiles).toEqual([profile]);
+    expect(storage.applications).toEqual([existingApplication]);
+    expect(await previewBackupImport(backup,"replace")).toMatchObject({answerLibrary:{add:0,update:0,retain:1,remove:0}});
+    vi.unstubAllGlobals();
+  });
+
+  it("does not export credential or identity-vault storage keys",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const secret="synthetic-never-export-this";
+    const storage:Record<string,unknown>={profiles:[profile],applications:[],activeProfileId:"p1",["vault:p1"]:{ciphertext:secret},["easyapply.accounts.vault"]:{password:secret},["easyapply.ai.groq-key"]:secret,["easyapply.session-token"]:secret};
+    vi.stubGlobal("chrome",{storage:{local:{get:async(keys:unknown)=>{
+      if(keys===null) return {...storage};
+      const names=Array.isArray(keys)?keys:[keys];
+      return Object.fromEntries(names.filter(key=>typeof key==="string").map(key=>[key,storage[String(key)]]));
+    }}}});
+    const backup=await createBackup();
+    expect(JSON.stringify(backup)).not.toContain(secret);
+    expect(Object.keys(backup.data)).toEqual(backup.metadata.categories);
+    vi.unstubAllGlobals();
+  });
+
+  it("exports and restores both profile-scoped learning preferences",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:"p1","easyapply.learning:p1":true,"easyapply.learned-autofill:p1":true};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(key=>typeof key==="string").map(key=>[key,storage[String(key)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup=await createBackup(["profiles","learningPreferences"]);
+    expect(backup.formatVersion).toBe(2);
+    expect(backup.data.learningPreferences).toEqual({p1:{autoLearn:true,preselectVerified:true}});
+    delete storage["easyapply.learning:p1"];
+    delete storage["easyapply.learned-autofill:p1"];
+    await importBackup(backup,"replace");
+    expect(storage["easyapply.learning:p1"]).toBe(true);
+    expect(storage["easyapply.learned-autofill:p1"]).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("imports version-1 learning preferences and preserves an omitted preselection setting",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const storage:Record<string,unknown>={profiles:[profile],"easyapply.learned-autofill:p1":true};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values),remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];}}}});
+    const legacy={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{learningPreferences:{p1:true}},metadata:{categories:["learningPreferences"],schemaVersion:1}} as Backup;
+    expect((await parseBackup(file(legacy))).formatVersion).toBe(1);
+    await importBackup(legacy,"replace");
+    expect(storage["easyapply.learning:p1"]).toBe(true);
+    expect(storage["easyapply.learned-autofill:p1"]).toBe(true);
+    vi.unstubAllGlobals();
+  });
+
+  it("restores resumes even when Chrome storage rollback fails, and reports both recovery outcomes",async()=>{
+    const previous={name:"old.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,YQ==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const incoming={name:"new.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Yg==",updatedAt:"2026-10-09T00:00:00.000Z"};
+    resumeStore.items.clear(); resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear(); resumeStore.items.set("p1",previous);
+    const storage:Record<string,unknown>={profiles:[{...blankProfile(),id:"p1"}],applications:[{id:"old-app",company:"Old Co",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""}]};
+    let writes=0;
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>{writes++;if(writes===1){Object.assign(storage,values);throw Error("primary Chrome write failed");}if(writes===2)throw Error("Chrome rollback failed");Object.assign(storage,values);},remove:async()=>{}}}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[],resumes:{p1:incoming}},metadata:{categories:["applications","resumes"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Recovery was incomplete: Chrome storage recovery could not be verified");
+    expect(resumeStore.items.get("p1")).toEqual(previous);
+    vi.unstubAllGlobals();
+  });
+
+  it("reports a resume rollback failure when a failed IndexedDB write changed the stored item",async()=>{
+    const previous={name:"old.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,YQ==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const incoming={name:"new.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Yg==",updatedAt:"2026-10-09T00:00:00.000Z"};
+    resumeStore.items.clear(); resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear(); resumeStore.items.set("p1",previous);
+    resumeStore.failAfterNames.add("new.txt");
+    resumeStore.failBeforeNames.add("old.txt");
+    const storage:Record<string,unknown>={profiles:[{...blankProfile(),id:"p1"}],applications:[]};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values),remove:async()=>{}}}});
+    const backup={app:"easyApply",formatVersion:1,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[],resumes:{p1:incoming}},metadata:{categories:["applications","resumes"],schemaVersion:1}} as Backup;
+    await expect(importBackup(backup,"merge")).rejects.toThrow("Recovery was incomplete: Resume recovery could not be verified for profile p1");
+    expect(resumeStore.items.get("p1")).toEqual(incoming);
+    resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear();
+    vi.unstubAllGlobals();
   });
 });

@@ -1,21 +1,24 @@
-import { memoryCandidateSchema, questionKey, safeMemoryQuestion, sensitiveMemoryQuestion } from "./field-memory";
+import { memoryCandidateSchema, memoryControlKindFor, questionKey, safeMemoryQuestion, sensitiveMemoryQuestion } from "./field-memory";
 import { signals } from "./field-signals";
 import { matchField } from "./matching";
 
 export function memoryQuestion(el: Element): string {
   if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement)) return "";
-  if (el.disabled || (el instanceof HTMLInputElement && !["text", "search", "url", "number"].includes(el.type)) || ("readOnly" in el && el.readOnly)) return "";
+  const radio = el instanceof HTMLInputElement && el.type === "radio";
+  if (el.disabled || (el instanceof HTMLInputElement && !radio && !["text", "search", "url", "number"].includes(el.type)) || ("readOnly" in el && el.readOnly)) return "";
   const hints = signals(el);
   if (matchField(hints)) return "";
   // Any sensitive surrounding hint blocks learning, even if the short label looks innocuous.
   if (hints.some(sensitiveMemoryQuestion)) return "";
   const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim();
-  const label = ((el.labels?.length ? hints[0] : null) ?? el.getAttribute("aria-label") ?? (labelledBy || el.getAttribute("placeholder")) ?? "").trim();
+  const group = radio ? el.closest("[role='radiogroup'],fieldset") : null;
+  const groupLabel = group?.getAttribute("aria-label") || (group?.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ") || group?.querySelector("legend")?.textContent || "";
+  const label = (radio ? groupLabel : ((el.labels?.length ? hints[0] : null) ?? el.getAttribute("aria-label") ?? (labelledBy || el.getAttribute("placeholder")) ?? "")).trim();
   return safeMemoryQuestion(label) ? label : "";
 }
 export function installFieldMemory() {
   let profileId = "";
-  const edited = new Map<Element, {question: string; answer: string; kind: "text" | "textarea" | "select"}>();
+  const edited = new Map<Element, {question: string; answer: string; kind: "text" | "textarea" | "select" | "radio"}>();
   const offered = new Set<string>();
   let host: HTMLElement | null = null;
   let active = true;
@@ -33,7 +36,15 @@ export function installFieldMemory() {
     node.textContent = text; document.documentElement.append(node); notice = node;
     setTimeout(() => { node.remove(); if (notice === node) notice = null; }, 5000);
   };
-  const answerOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) => el instanceof HTMLSelectElement ? el.selectedOptions[0]?.text ?? "" : el.value;
+  const answerOf = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) => {
+    if (el instanceof HTMLSelectElement) return el.selectedOptions[0]?.text ?? "";
+    if (el instanceof HTMLInputElement && el.type === "radio") {
+      const group = el.closest("[role='radiogroup'],fieldset") ?? el.form ?? document;
+      const selected = group.querySelector<HTMLInputElement>('input[type="radio"]:checked');
+      return selected ? selected.labels?.[0]?.textContent?.trim() || selected.value : "";
+    }
+    return el.value;
+  };
   const processNext = async (allowFocused = false) => {
     if (!active || !profileId || showing || staging) return;
     const selectedProfile = profileId, version = generation;
@@ -41,6 +52,7 @@ export function installFieldMemory() {
       const el = element as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
       if ((!allowFocused && document.activeElement === el) || !el.isConnected || !el.getClientRects().length || !el.validity.valid || el.getAttribute("aria-invalid") === "true" || memoryQuestion(el) !== manual.question || answerOf(el) !== manual.answer) continue;
       if (el instanceof HTMLSelectElement && (!el.value || el.selectedOptions[0]?.disabled)) continue;
+      if (el instanceof HTMLInputElement && el.type === "radio" && !el.checked) continue;
       const candidate = memoryCandidateSchema.safeParse(manual);
       const key = questionKey(manual.question) + "\n" + manual.answer;
       if (!candidate.success || offered.has(key)) continue;
@@ -107,9 +119,10 @@ export function installFieldMemory() {
     const question = memoryQuestion(el);
     if (question && el.getAttribute("role") !== "combobox" && !(el instanceof HTMLSelectElement && el.multiple)) {
       const control = el as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
-      const answer = control instanceof HTMLSelectElement ? control.selectedOptions[0]?.text ?? "" : control.value;
-      const kind = control instanceof HTMLSelectElement ? "select" : control instanceof HTMLTextAreaElement ? "textarea" : "text";
-      edited.set(el, {question,answer,kind});
+      const answer = answerOf(control);
+      const kind = memoryControlKindFor(control.tagName, control instanceof HTMLInputElement ? control.type : "");
+      if (!kind) edited.delete(el);
+      else edited.set(el, {question,answer,kind});
     }
     else edited.delete(el);
     if (edited.size > 30) edited.delete(edited.keys().next().value!);

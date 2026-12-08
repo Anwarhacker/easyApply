@@ -118,6 +118,6 @@ export async function fillSavedResume(profileId: string) {
   return {
     filled,
     message:
-      `${filled ? `Attached saved resume: ${stored.name}. Check the website's upload status.` : ""} ${errors.join(" ")}`.trim(),
+      `${filled ? `Saved resume attached and verified: ${stored.name}.` : ""} ${errors.join(" ")}`.trim(),
   };
 }

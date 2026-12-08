@@ -11,7 +11,18 @@ export function safeMemoryQuestion(s: string): boolean {
   return s.trim().length >= 3 && !/^(answer|other|details|value)$/i.test(s.trim()) && s.length <= 300 && !sensitiveMemoryQuestion(s) && !matchField([s]);
 }
 export const memoryAnswerSchema = z.string().trim().min(1).max(2000).refine(value => customEntrySchema.shape.value.safeParse(value).success && !/-----BEGIN|\b(?:gsk_|sk-)[a-zA-Z0-9_-]+/.test(value), "Use ordinary application answers only.");
-export const memoryControlKindSchema = z.enum(["text", "textarea", "select"]);
+export const memoryControlKindSchema = z.enum(["text", "textarea", "select", "radio"]);
+export type MemoryControlKind = z.infer<typeof memoryControlKindSchema>;
+/** Normalize supported DOM controls to the kinds persisted by answer learning. */
+export function memoryControlKindFor(tagName: string, inputType = ""): MemoryControlKind | "" {
+  const tag = tagName.toLowerCase();
+  if (tag === "select") return "select";
+  if (tag === "textarea") return "textarea";
+  if (tag !== "input") return "";
+  const type = inputType.toLowerCase();
+  if (type === "radio") return "radio";
+  return ["text", "search", "url", "number"].includes(type) ? "text" : "";
+}
 // Persisted entries may predate a field becoming a known match or a question
 // becoming protected. Keep their labels readable so one legacy answer cannot
 // invalidate the whole profile. New answers still go through memoryCandidateSchema.
@@ -24,7 +35,7 @@ export function rememberedAnswer(question: string, answers: Record<string, strin
   const matches = Object.entries(answers).filter(([label]) => questionKey(label) === questionKey(question));
   return matches.length === 1 && memoryAnswerSchema.safeParse(matches[0][1]).success ? matches[0][1] : "";
 }
-export function rememberedAnswerKind(question: string, kinds: Record<string, "text" | "textarea" | "select">): "text" | "textarea" | "select" | "" {
+export function rememberedAnswerKind(question: string, kinds: Record<string, "text" | "textarea" | "select" | "radio">): "text" | "textarea" | "select" | "radio" | "" {
   if (!safeMemoryQuestion(question)) return "";
   const matches = Object.entries(kinds).filter(([label]) => questionKey(label) === questionKey(question));
   return matches.length === 1 ? matches[0][1] : "";
