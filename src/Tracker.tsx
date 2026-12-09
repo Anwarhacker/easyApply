@@ -2,8 +2,9 @@ import { useRef, useState } from "react";
 import { useLocalDate } from "./use-local-date";
 import type { Application } from "./model";
 import { applicationSchema } from "./security";
-import { applicationStatuses, filterApplications, followUpDue, localDate } from "./application-tracker";
+import { applicationStatuses, applicationsToCsv, filterApplications, followUpDue, localDate } from "./application-tracker";
 import { InfoButton } from "./InfoButton";
+import { downloadText } from "./text-download";
 
 export function Tracker({ apps, update, initialDueOnly = false }: { apps: Application[]; update: (next: Application[], baseline: Application[]) => Promise<void>; initialDueOnly?: boolean }) {
   const empty = (): Application => ({ id: crypto.randomUUID(), company: "", position: "", url: "", appliedDate: localDate(), followUpDate: "", status: "Applied", resume: "", notes: "" });
@@ -42,7 +43,10 @@ export function Tracker({ apps, update, initialDueOnly = false }: { apps: Applic
   return <section className="card tracker">
     <div className="tracker-heading">
       <div><h2 className="help-inline">Application Tracker<InfoButton label="Application tracker" content="Review records, update statuses, and manage follow-up dates. Detected submissions may create a record, but you still need to verify employer confirmation." /></h2><p>Your applications, next steps, and follow-ups in one place.</p></div>
-      <div className="help-inline"><button type="button" className="primary" disabled={saving || editorOpen} onClick={() => openEditor()}>+ Add application</button><InfoButton label="Add application" content="Create a tracker record manually. It stays in this Chrome profile and does not send follow-up notifications." /></div>
+      <div className="help-inline">
+        {apps.length > 0 && <><button type="button" disabled={saving || editorOpen} onClick={() => downloadText(applicationsToCsv(apps), `easyApply-applications-${today}.csv`, "text/csv;charset=utf-8")}>Export CSV</button><InfoButton label="Export application tracker" content="Download all application records, including notes and resume names, as a CSV file on this device." /></>}
+        <button type="button" className="primary" disabled={saving || editorOpen} onClick={() => openEditor()}>+ Add application</button><InfoButton label="Add application" content="Create a tracker record manually. It stays in this Chrome profile and does not send follow-up notifications." />
+      </div>
     </div>
     <div className="tracker-overview" aria-label="Application overview">
       <div><strong>{apps.length}</strong><span>Total applications</span></div>
@@ -50,7 +54,7 @@ export function Tracker({ apps, update, initialDueOnly = false }: { apps: Applic
       <div><strong>{apps.filter(app => app.status === "Offer").length}</strong><span>Offers</span></div>
       <button type="button" aria-pressed={dueOnly} disabled={saving} onClick={() => { setDueOnly(!dueOnly); setStatus("All"); setSearch(""); }}><strong>{dueCount}</strong><span>Follow-ups due</span></button>
     </div>
-    <p className="footnote tracker-private">Saved on this device. Follow-up dates appear here; they do not send notifications.</p>
+    <p className="footnote tracker-private">Saved on this device. Export downloads a CSV copy of all tracker records. Follow-up dates appear here; they do not send notifications.</p>
     {saving && <p role="status" className="loading-banner">Saving changes…</p>}
     {message && !saving && <p role="status" className="notice">{message}</p>}
     {error && <p role="alert" className="notice error">{error}</p>}

@@ -47,6 +47,18 @@ export function sameApplication(a: Application, b: Application): boolean {
 }
 
 export const applicationStatuses = ["Applied", "Interview", "Offer", "Rejected", "Withdrawn"] as const;
+const csvCell = (value: string) => {
+  // Keep exported notes and other user text inert when opened in spreadsheet apps.
+  const safe = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+export function applicationsToCsv(apps: Application[]): string {
+  const columns: (keyof Application)[] = ["company", "position", "url", "appliedDate", "status", "followUpDate", "resume", "notes"];
+  const headings = ["Company", "Position", "Application URL", "Applied Date", "Status", "Follow-up Date", "Resume Used", "Notes / Next Step"];
+  return "\uFEFF" + [headings, ...apps.map(app => columns.map(key => app[key] ?? ""))]
+    .map(row => row.map(value => csvCell(String(value))).join(","))
+    .join("\r\n");
+}
 export function localDate(date = new Date()): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
