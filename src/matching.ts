@@ -11,6 +11,7 @@ export const aliases: Record<Field | "pan" | "aadhaar", string[]> = {
   salutation: ["salutation", "title", "prefix", "honorific", "select salutation"],
   fullName: ["full name", "your name", "applicant name", "name"],
   firstName: ["first name", "given name"],
+  preferredName: ["preferred name", "preferred first name", "nickname", "name you go by"],
   lastName: ["last name", "surname", "family name"],
   email: [
     "email",
@@ -118,9 +119,8 @@ export function matchField(
   // Specific screening answers cannot be inferred from generic experience,
   // technologies, tools, or joining availability. Exact saved answers may apply.
   if (normalized.some(s => /\b(?:do|have) you (?:have )?(?:experience|understanding)\b|\b(?:in person|face to face)\b.*\binterview\b/.test(s))) return null;
-  // A preferred name can differ from the applicant's stored first/legal name.
-  if (normalized.some((s) => /\bpreferred\b.*\bname\b|\bnickname\b/.test(s)))
-    return null;
+  // A preferred last/middle name is not the separate preferred first name.
+  if (normalized.some((s) => /\bpreferred (?:last|middle) name\b/.test(s))) return null;
   // These are independent values, not a title, full name, or full street address.
   // Nearby labels and generic input names must not override their meaning.
   if (normalized.some((s) => /\bsuffix\b|\bmiddle (?:name|initials?)\b|\b(?:apt|apartment|flat)\b/.test(s)))
@@ -167,6 +167,12 @@ export function matchField(
   // implementation names and IDs later. A generic ID must not override a label.
   let key: MatchedField | null = null;
   for (const signal of normalized) {
+    // Preferred names are separate profile values. Respect signal authority so
+    // a generic implementation ID cannot override a visible legal-name label.
+    if (/\bpreferred (?:first )?name\b|\bnickname\b|\bname you go by\b|\bwhat should we call you\b/.test(signal)) {
+      key = "preferredName";
+      break;
+    }
     const result = matchSignal(signal);
     if (!result.recognized) continue;
     key = result.key;

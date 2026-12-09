@@ -12,6 +12,7 @@ export const groups = {
     "salutation",
     "fullName",
     "firstName",
+    "preferredName",
     "lastName",
     "email",
     "mobile",

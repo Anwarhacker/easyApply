@@ -341,6 +341,7 @@ export function migrateProfile(value: unknown): unknown {
     [
       ...Object.values(fresherGroups).flat(),
       "salutation",
+      "preferredName",
       "currentLocation",
       "applicationSource",
       ...disclosureKeys,

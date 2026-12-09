@@ -91,8 +91,6 @@ describe("field matching", () => {
     "12th aggregate CGPA",
     "Email OTP",
     "How many years of experience do you have in team leading?",
-    "Preferred First Name",
-    "Please provide your preferred first name or nickname (if different from first name provided above).",
     "Job Title",
     "Current Job Title",
     "Professional Title",
