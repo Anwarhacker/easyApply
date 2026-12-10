@@ -23,4 +23,7 @@ it("validates tracker records at the storage boundary", () => {
       notes: "",
     }).success,
   ).toBe(false);
+  const valid = { id: "x", company: "Example", position: "Engineer", url: "", appliedDate: "2026-02-28", status: "Applied", resume: "", notes: "" };
+  expect(applicationSchema.safeParse(valid).success).toBe(true);
+  expect(applicationSchema.safeParse({ ...valid, appliedDate: "2026-02-31" }).success).toBe(false);
 });

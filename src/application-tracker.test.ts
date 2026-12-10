@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applicationSchema } from "./security";
-import { filterApplications, followUpDue, localDate, mergeApplicationChanges, sameApplication } from "./application-tracker";
+import { applicationsToCsv, filterApplications, followUpDue, localDate, mergeApplicationChanges, sameApplication } from "./application-tracker";
 import type { Application } from "./model";
 const app = (extra: Partial<Application> = {}): Application => ({ id: "a", company: "Alpha", position: "Engineer", url: "", status: "Applied", appliedDate: "2026-09-01", resume: "frontend.pdf", notes: "", ...extra });
 
@@ -60,5 +60,12 @@ describe("application tracker", () => {
   });
   it("uses local calendar components for application dates", () => {
     expect(localDate(new Date(2026, 0, 2, 0, 1))).toBe("2026-01-02");
+  });
+  it("exports complete rows as quoted UTF-8 CSV and neutralizes spreadsheet formulas", () => {
+    const csv = applicationsToCsv([app({ company: 'A "quoted", Inc.', position: "Designer", notes: "\n=HYPERLINK(\"https://evil.example\")" })]);
+    expect(csv.startsWith("\uFEFF\"Company\",\"Position\"")).toBe(true);
+    expect(csv).toContain('"A ""quoted"", Inc."');
+    expect(csv).toContain('"\'\n=HYPERLINK(""https://evil.example"")"');
+    expect(csv).toContain("\r\n");
   });
 });

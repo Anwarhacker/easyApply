@@ -1,6 +1,6 @@
 # Recruitment-site compatibility checks
 
-Date: September 13, 2026. Method: isolated Chromium with the built easyApply extension, no personal browser profile, no credentials, no uploads, no filled live fields, and no submissions. Synthetic values were passed only to the scanner's in-memory preview.
+Last live scan: December 10, 2026. Method: isolated Chromium with the built easyApply extension, no personal browser profile, no credentials, no uploads, no filled live fields, and no submissions. Synthetic values were passed only to the scanner's in-memory preview. Results describe the public pages as they appeared on that date; earlier scans are not current compatibility evidence.
 
 The read-only harness is scripts/check-live-sites.mjs. It creates a disposable extension copy under .test-browser-profiles with host access limited to the listed test sites. It never changes dist or the production manifest. Evidence is written to test-results/compatibility/results.json and local screenshots. Run after npm run build, with network access available:
 
@@ -10,15 +10,17 @@ node scripts/check-live-sites.mjs
 
 ## Coverage and findings
 
-| Platform | Public page exercised | Result and limits |
-| --- | --- | --- |
-| Greenhouse | InterSystems application, job 7885747003 | Application controls scanned. Basic name, email, phone, and LinkedIn matches found. Preferred-name fields now stay manual and the custom Country dropdown is rejected with an explanation. |
-| Lever | Lever implementation training application, job a7e7fd90-d227-4d97-aa49-afc847672a50 | Application controls scanned. Name, email, phone, and LinkedIn matches found. Optional disclosures and custom location entry need review/manual entry. The country option list no longer produces a false state-field match. |
-| Ashby | OpenAI API Multicloud application, job 4070d52e-0263-4cd5-9107-052b4ecc1209 | Application controls scanned. Legal name, email, and phone matched. Custom location/date controls, uploads, and company-specific questions remain manual. |
-| Zoho Recruit | Coditas Senior .Net Developer, job 31162000034795542 | Application controls scanned. Names, email, and mobile matched. Inspection exposed the Total Experience narrative mismatch and the team-leading years mismatch; both were corrected. Custom City selection and CAPTCHA remain manual. |
-| SmartRecruiters | Experian Software Engineer I, publication 56b70d08-2652-4b3a-87ac-6666524c7d58 | Application link opened, but the service restricted access in the automated browser. No eligible main-document controls were available. Full compatibility unverified. |
-| Workday | NVIDIA external careers, then an Apply Manually flow | Reached a Sign In page. No account was created or used. Authenticated application steps unverified. |
-| LinkedIn | Public job search / authentication wall | Public search inspected; a later request reached an authentication wall. Easy Apply behind login remains unverified. |
+| Platform | Read-only scan result (2026-12-10) | Observed controls and recognized fields | Status and limits |
+| --- | --- | --- | --- |
+| Greenhouse | Target job redirected to the company listing with `?error=true`; 4 listing controls, 0 recognized fields | Search and three listing selects | No application form was available; this job URL needs replacement. No compatibility conclusion for active Greenhouse applications. |
+| Lever | 27 visible, 26 detected, 10 recognized | Text/email/tel/select; full name, email, mobile, current location, LinkedIn, portfolio, GitHub, gender, veteran, disability | Public application page scanned. No fill was performed. Custom location, disclosures, and frame workflows remain unverified. |
+| Ashby | 14 visible, 13 detected, 4 recognized | Text/email/tel; legal name, preferred name, email, mobile | Public application page scanned. `Preferred Name (if applicable)` maps to its separate `preferredName` value; it remained unselected because the synthetic profile left it blank. No fill was performed. |
+| Zoho Recruit | 27 visible, 44 detected, 29 recognized | Text/select; salutation, names, email, mobile, relocation, experience, salary, notice period, city, state, postal code | Public form scanned. Nested custom controls produced repeated preview entries for some labels; custom widget behavior was not exercised. No fill was performed. |
+| SmartRecruiters | 0 visible form controls; 1 frame | None | Public page returned successfully, but no eligible main-document controls were available. Application workflow unverified. |
+| Workday | Job page returned HTTP 200, but the harness could not find its Apply control within 10 seconds | None | No form scan was completed. Authenticated application steps remain unverified. |
+| LinkedIn | Redirected to authentication wall; 2 visible controls, 1 recognized | Email text | No credentials were entered. Easy Apply remains unverified. |
+
+All counts above are from read-only public DOM scans around 2026-12-10 06:10 UTC. They do not verify filling, dynamic steps, dropdown acceptance, or employer backend behavior. Local Chromium tests cover filling; live filling and employer backend acceptance remain unverified.
 
 An earlier Zoho posting at Cogni View India was closed, so it was replaced by the Coditas posting. Closed postings and access restrictions are not compatibility passes.
 

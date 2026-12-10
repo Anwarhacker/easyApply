@@ -23,6 +23,14 @@ describe("fresher profiles", () => {
     expect(migrated.values.email).toBe("saved@example.com");
     expect(migrated.values.applicationSource).toBe("");
   });
+  it("migrates older profiles with a blank preferred name rather than guessing from first name", () => {
+    const old = blankProfile();
+    old.values.firstName = "Legal";
+    delete (old.values as Partial<typeof old.values>).preferredName;
+    const migrated = profileSchema.parse(migrateProfile(old));
+    expect(migrated.values.firstName).toBe("Legal");
+    expect(migrated.values.preferredName).toBe("");
+  });
   it("migrates old profiles without guessing personal or legal answers", () => {
     const old = blankProfile();
     old.values.fullName = "Saved Name";

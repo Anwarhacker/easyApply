@@ -169,7 +169,7 @@ export function matchField(
   for (const signal of normalized) {
     // Preferred names are separate profile values. Respect signal authority so
     // a generic implementation ID cannot override a visible legal-name label.
-    if (/\bpreferred (?:first )?name\b|\bnickname\b|\bname you go by\b|\bwhat should we call you\b/.test(signal)) {
+    if (/\bpreferred (?:first )?name\b|\bnickname\b|\bname you go by\b|\bwhat should we call you\b|\bwhat name do you go by\b/.test(signal)) {
       key = "preferredName";
       break;
     }

@@ -13,7 +13,7 @@ export const applicationSchema = z.object({
     .string()
     .max(2048)
     .refine((v) => !v || safeUrl(v)),
-  appliedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  appliedDate: z.iso.date(),
   followUpDate: z.union([z.literal(""), z.iso.date()]).optional(),
   status: z.enum(["Applied", "Interview", "Offer", "Rejected", "Withdrawn"]),
   resume: z.string().max(500),

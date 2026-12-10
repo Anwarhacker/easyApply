@@ -97,6 +97,16 @@ describe("field matching", () => {
     "Current Designation",
     "Present Role",
   ])("does not misfill %s", (text) => expect(matchField([text])).toBeNull());
+  it.each([
+    "Preferred Name",
+    "Preferred First Name",
+    "Nickname",
+    "What name do you go by?",
+    "Please provide your preferred first name or nickname (if different from first name provided above).",
+  ])("maps explicit preferred-name prompt %s to its own profile value", (text) => expect(matchField([text])).toBe("preferredName"));
+  it("keeps the visible legal first-name label ahead of a preferred-name implementation ID", () => {
+    expect(matchField(["Legal First Name", "preferredName"])).toBe("firstName");
+  });
   it("uses numeric total experience for the unqualified Total Experience label", () => {
     expect(matchField(["Total Experience", "rec-form_experience"])).toBe("totalExperience");
     expect(matchField(["Work experience"])).toBe("experience");

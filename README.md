@@ -119,6 +119,8 @@ Open `http://127.0.0.1:4174/test-form.html`. The event counter shows input/chang
 - `src/main.tsx`: popup, settings, profiles, identity and tracker.
 - `src/*.test.ts`, `e2e/`: unit and unpacked-extension tests.
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for runtime boundaries and [ENGINEERING-AUDIT.md](ENGINEERING-AUDIT.md) for the evidence-based review, findings, scorecard, and remaining release risks.
+
 This MVP supports visible standard HTML inputs, textareas, selects, radios and checkboxes in the main document. It uses labels, names, IDs, placeholders, ARIA labels/references, autocomplete and fieldset legends. Checkbox groups require a matching saved item (comma-separated skills work); consent boxes are excluded. Selects require an exact normalized option label or value. Unknown fields are shown without a value. File inputs are highlighted, never filled.
 
 Custom widgets, cross-origin frames, shadow roots and site-specific multi-step flows may require manual entry. Scan again after a step change. Native value setters and input/change/blur events support common framework forms, but sites requiring trusted user events can reject synthetic changes. No universal site compatibility is claimed. Dates use ISO format; CGPA supports 0–10. Application tracking is manual and editable; export all tracker records to a spreadsheet-friendly CSV from the tracker.

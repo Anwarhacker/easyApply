@@ -34,6 +34,7 @@ test("fresh-page background actions and panel share the persisted profile", asyn
     const second = blankProfile("Second role");
     second.values.fullName = "Second Applicant";
     second.values.firstName = "Second";
+    second.values.preferredName = "Sam";
     second.values.country = "India";
     second.values.state = "Karnataka";
     second.values.city = "Bengaluru";
@@ -116,7 +117,7 @@ test("fresh-page background actions and panel share the persisted profile", asyn
     await site.goto(url);
     await site.evaluate(() => {
       const section = document.createElement("section");
-      section.innerHTML = '<label>Preferred First Name<input id="preferred-name-check" name="firstName"></label><label>Country<input id="custom-country-check" role="combobox" aria-haspopup="listbox"></label><label>What is your location?<select id="option-label-check"><option value="">Select...</option><option>United States</option><option>India</option></select></label>';
+      section.innerHTML = '<label>Preferred First Name<input id="preferred-name-check" name="firstName"></label><label>Legal First Name<input id="legal-name-check" name="firstName"></label><label>Country<input id="custom-country-check" role="combobox" aria-haspopup="listbox"></label><label>What is your location?<select id="option-label-check"><option value="">Select...</option><option>United States</option><option>India</option></select></label>';
       document.body.append(section);
     });
     await expect(site.locator("#easyapply-host")).toHaveCount(0);
@@ -146,7 +147,8 @@ test("fresh-page background actions and panel share the persisted profile", asyn
     await expect(site.locator("#easyapply-host")).toHaveCount(1);
     await expect(site.locator("[name=pan]")).toHaveValue("");
     await expect(site.locator("[name=terms]")).not.toBeChecked();
-    await expect(site.locator("#preferred-name-check")).toHaveValue("");
+    await expect(site.locator("#preferred-name-check")).toHaveValue("Sam");
+    await expect(site.locator("#legal-name-check")).toHaveValue("Second");
     await expect(site.locator("#custom-country-check")).toHaveValue("");
     await expect(site.locator("#option-label-check")).toHaveValue("");
     await site.reload();

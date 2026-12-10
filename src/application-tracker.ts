@@ -49,7 +49,7 @@ export function sameApplication(a: Application, b: Application): boolean {
 export const applicationStatuses = ["Applied", "Interview", "Offer", "Rejected", "Withdrawn"] as const;
 const csvCell = (value: string) => {
   // Keep exported notes and other user text inert when opened in spreadsheet apps.
-  const safe = /^[\t\r ]*[=+\-@]/.test(value) ? `'${value}` : value;
+  const safe = /^[\s\uFEFF]*[=+\-@]/.test(value) ? `'${value}` : value;
   return `"${safe.replace(/"/g, '""')}"`;
 };
 export function applicationsToCsv(apps: Application[]): string {

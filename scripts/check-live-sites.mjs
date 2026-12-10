@@ -21,7 +21,7 @@ await cp(path.resolve("dist"), extension, { recursive: true });
 const manifest = JSON.parse(await readFile(path.join(extension, "manifest.json"), "utf8"));
 // This disposable QA copy grants access only to the listed public test hosts.
 // The production dist manifest and its permissions are never changed.
-manifest.host_permissions = [...new Set([...manifest.host_permissions, ...sites.map((site) => new URL(site.url).origin + "/*"), "https://careers.smartrecruiters.com/*"])];
+manifest.host_permissions = [...new Set([...(manifest.host_permissions ?? []), ...sites.map((site) => new URL(site.url).origin + "/*"), "https://careers.smartrecruiters.com/*"])];
 await writeFile(path.join(extension, "manifest.json"), JSON.stringify(manifest, null, 2));
 const loader = (await readdir(path.join(extension, "assets"))).find((file) => file.startsWith("content.ts-loader-") && file.endsWith(".js"));
 const context = await chromium.launchPersistentContext(path.join(qaRoot, "browser"), {
