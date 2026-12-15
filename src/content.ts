@@ -27,6 +27,7 @@ import {
   matchSelectOption,
   fillCustomDropdown,
 } from "./dropdown";
+import { readDropdownState } from "./dropdown-state";
 import { generateSection } from "./cover-letter";
 import {
   getStoredResume,
@@ -121,6 +122,46 @@ function getAllControls(): Control[] {
   return Array.from(elements);
 }
 
+function isVisibleControl(el: Control): boolean {
+  const root = el.getRootNode();
+  if (root instanceof ShadowRoot && root.host.id.startsWith("easyapply")) return false;
+  if (el.closest("#easyapply-host, #easyapply-memory-host")) return false;
+  if ((el as HTMLInputElement).disabled || el.matches(":disabled,[aria-disabled='true']")) return false;
+  if (el.closest("[hidden],[aria-hidden='true'],[inert]")) return false;
+  if (!el.getClientRects().length) return false;
+  const style = getComputedStyle(el);
+  if (style.visibility === "hidden" || style.display === "none") return false;
+  if (el instanceof HTMLSelectElement && (el.classList.contains("select2-hidden-accessible") || !!el.nextElementSibling?.matches(".select2-container, .chosen-container"))) {
+    return false;
+  }
+  const isCustomDropdown = isDropdownControl(el);
+  if (!isCustomDropdown && ["hidden", "submit", "button", "reset", "password"].includes((el as HTMLInputElement).type)) return false;
+  return true;
+}
+
+function deduplicateControls(controls: Control[]): Control[] {
+  const visible = controls.filter(isVisibleControl);
+  const controlledListIds = new Set(
+    visible
+      .filter(el => isDropdownControl(el) && el.getAttribute("role") !== "listbox")
+      .flatMap(el => `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean)),
+  );
+  const withoutOwnedListboxes = visible.filter(el => {
+    if (el.getAttribute("role") !== "listbox") return true;
+    if (el.id && controlledListIds.has(el.id)) return false;
+    return !el.parentElement?.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crm-multi-select, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, lightning-base-combobox, .ant-select, .select2-container, .chosen-container, [data-zcui*='select'], [data-zcui*='dropdown'], [data-component*='select'], [data-component*='dropdown'], [role='combobox']");
+  });
+  return withoutOwnedListboxes.filter(el => {
+    if (withoutOwnedListboxes.some(other => other !== el && isDropdownControl(other) && other.contains(el))) {
+      return false;
+    }
+    if (el instanceof HTMLInputElement && el.parentElement?.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crm-multi-select, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, lightning-base-combobox, .ant-select, .select2-container, .chosen-container, [data-zcui*='select'], [data-zcui*='dropdown'], [data-component*='select'], [data-component*='dropdown'], [role='combobox']:not(input)")) {
+      return false;
+    }
+    return true;
+  });
+}
+
 const controlValue = (el: Control) => {
   if (el instanceof HTMLInputElement && isReactSelect(el)) return reactSelectValue(el);
   if (isRadioControl(el)) {
@@ -134,14 +175,8 @@ const controlValue = (el: Control) => {
   }
   if (isDropdownControl(el)) {
     if (el instanceof HTMLInputElement && !isBlankDropdown(el.value)) return el.value;
-    return (
-      (el as HTMLElement).getAttribute("lt-prop-selected") ||
-      (el as HTMLElement).getAttribute("data-selected") ||
-      (el as HTMLElement).getAttribute("data-value") ||
-      el.querySelector("lyte-drop-button, .lyteDropdownSelection, .mat-mdc-select-value, .p-dropdown-label, .ant-select-selection-item, .select2-selection__rendered, [data-radix-select-value], .select__single-value, [class*='singleValue'], .selected, .select-value")?.textContent?.trim() ||
-      el.textContent?.trim() ||
-      ""
-    );
+    const state = readDropdownState(el as HTMLElement);
+    return (state.value && !isBlankDropdown(state.value) ? state.value : state.text || state.value) || "";
   }
   return (el as HTMLInputElement).value || "";
 };
@@ -172,22 +207,7 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
   const answerRole = answerLibrary.length
     ? extractJobMetadata(document, location.href).position || values.preferredRole
     : values.preferredRole;
-  const matches = getAllControls()
-    .filter(
-      (el) => {
-        if ((el as HTMLInputElement).disabled || el.matches(":disabled")) return false;
-        const isSelect = el instanceof HTMLSelectElement;
-        const isCustomDropdown = isDropdownControl(el);
-        if (isReactSelect(el) && !el.getClientRects().length) return false;
-        if (!isSelect && !isCustomDropdown && !el.getClientRects().length) return false;
-        if (!isCustomDropdown && ["hidden", "submit", "button", "reset", "password"].includes((el as HTMLInputElement).type)) return false;
-        // Avoid treating inner inputs of custom dropdowns as independent text fields
-        if (el instanceof HTMLInputElement && el.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, [role='combobox']:not(input)")) return false;
-        // If an element contains another control (e.g. a container div wrapping a select/custom component), do not detect container
-        if (!isSelect && el.querySelector("select, lyte-dropdown, lyte-select, crm-select, crm-dropdown, crux-select, crux-dropdown, crux-select-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox")) return false;
-        return true;
-      },
-    )
+  const matches = deduplicateControls(getAllControls())
     .map((el): Match | null => {
       if (registry.size >= 300) return null;
       const hints = signals(el);
@@ -244,7 +264,7 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
           if (choice?.element !== radio) value = "";
           else radioChoiceResolved = true;
         } else {
-          const choice = matchRadioChoice(value, peers);
+          const choice = matchRadioChoice(value, peers, field ?? undefined);
           if (choice?.element !== radio) value = "";
           else radioChoiceResolved = true;
         }
@@ -325,7 +345,7 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
         unmatchedOption = !!approved && !value;
         if (value) disclosureApprovals.set(id, approved);
       }
-      const incompatible = supportedDatePicker(el) ? null : (el as HTMLInputElement).readOnly
+      const incompatible = supportedDatePicker(el) ? null : ((el as HTMLInputElement).readOnly || el.getAttribute("aria-readonly") === "true")
         ? "Read-only control requires manual selection" : inputCompatibilityError(el, value);
       const valStr = controlValue(el).toLowerCase();
       const isBlank = isDropdownControl(el) ? isBlankDropdown(valStr) : !valStr;
@@ -485,7 +505,7 @@ async function performFill(
       !el ||
       !snapshot ||
       !el.isConnected ||
-      (!isSelect && !isCustomDropdown && !el.getClientRects().length) ||
+      !el.getClientRects().length ||
       currentKind !== snapshot.kind ||
       ((el as HTMLInputElement).form?.action ?? "") !== snapshot.action ||
       (controlValue(el) !== snapshot.value && !dependencyRefresh) ||
@@ -494,8 +514,9 @@ async function performFill(
       (!m.answerId && snapshot.match.value !== m.value) ||
       (m.answerId && (!suggestedAnswer || suggestedAnswer.answer !== m.value)) ||
       (el as HTMLInputElement).disabled ||
-      el.matches(":disabled") ||
-      ((el as HTMLInputElement).readOnly && !supportedDatePicker(el)) ||
+      el.matches(":disabled,[aria-disabled='true']") ||
+      !!el.closest("[hidden],[aria-hidden='true'],[inert]") ||
+      (((el as HTMLInputElement).readOnly || el.getAttribute("aria-readonly") === "true") && !supportedDatePicker(el)) ||
       fieldForControl(el) !== m.field ||
       signals(el).some(forbidden)
     ) {
@@ -647,9 +668,15 @@ async function performFill(
           continue;
         }
       } else {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked")?.set?.call(el, true);
-        el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-        el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        const checkbox = el as HTMLInputElement;
+        const tracker = (checkbox as unknown as { _valueTracker?: { setValue: (v: string) => void } })._valueTracker;
+        if (!checkbox.checked) checkbox.click();
+        if (!checkbox.checked) {
+          if (tracker) tracker.setValue("false");
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked")?.set?.call(checkbox, true);
+          checkbox.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          checkbox.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        }
       }
       const checked = el instanceof HTMLInputElement ? el.checked : el.getAttribute("aria-checked") === "true";
       const roleGroup = !(el instanceof HTMLInputElement) ? el.closest("[role='radiogroup']") : null;
@@ -861,15 +888,12 @@ const inpageWidget = new InPageWidget({
 });
 let lastPromptTime = 0;
 const stepMonitor = installStepMonitor({
-  readFields: (emptyOnly) => getAllControls().filter(el => {
+  readFields: (emptyOnly) => deduplicateControls(getAllControls()).filter(el => {
     const input = el as HTMLInputElement;
-    const root = el.getRootNode();
-    if (root instanceof ShadowRoot && root.host.id.startsWith("easyapply")) return false;
-    if (getComputedStyle(el).visibility === "hidden") return false;
-    if (!el.isConnected || !el.getClientRects().length || input.disabled || input.readOnly || el.closest('[hidden],[aria-hidden="true"]') || signals(el).some(forbidden)) return false;
-    if (["hidden", "submit", "button", "reset", "password"].includes(input.type)) return false;
+    if (input.readOnly || el.getAttribute("aria-readonly") === "true" || signals(el).some(forbidden)) return false;
     if (!emptyOnly) return true;
-    if (["checkbox", "radio"].includes(input.type)) return !input.checked;
+    if (isRadioControl(el)) return el instanceof HTMLInputElement ? !el.checked : el.getAttribute("aria-checked") !== "true";
+    if (input.type === "checkbox") return !input.checked;
     return isDropdownControl(el) ? isBlankDropdown(controlValue(el)) : !controlValue(el).trim();
   }).slice(0, 300).map(el => `${(el as HTMLInputElement).type || el.tagName}|${normalize(signals(el).find(Boolean) || "unlabeled").slice(0, 200)}`),
   busy: () => filling || inpageWidget.isBusy(),

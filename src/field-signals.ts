@@ -8,6 +8,12 @@ function captionText(node: Element): string {
 }
 export function signals(el: Control): string[] {
   const root = el.getRootNode() as Document | ShadowRoot;
+  const backedSelect =
+    el.matches(".select2-container, .chosen-container") &&
+    el.previousElementSibling instanceof HTMLSelectElement
+      ? el.previousElementSibling
+      : null;
+  const labelOwner = backedSelect ?? el;
   const radioGroup = el.closest("[role='radiogroup']");
   const radioGroupLabels = radioGroup ? [
     radioGroup.getAttribute("aria-label") ?? "",
@@ -15,9 +21,13 @@ export function signals(el: Control): string[] {
   ] : [];
   const directLabels = [
     ...radioGroupLabels,
-    ...[...((el as HTMLInputElement).labels ?? [])].map(captionText),
+    ...[...((labelOwner as HTMLInputElement).labels ?? [])].map(captionText),
     el.getAttribute("aria-label") ?? "",
     (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" "),
+    ...(backedSelect ? [
+      backedSelect.getAttribute("aria-label") ?? "",
+      (backedSelect.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" "),
+    ] : []),
   ];
   const hasDirectLabel = directLabels.some(text => text.trim());
   // Some sites render a floating label beside the control without label[for].
@@ -56,7 +66,7 @@ export function signals(el: Control): string[] {
 
   // Row containers often hold combined controls like (Country Code + Phone)
   const row = el.closest(
-    ".crc-form-row, .form-row, .form-group, crux-phone-component, crux-text-component, crux-select-component, crux-dropdown-component, crux-field-component, .crux-field, lyte-field, tr"
+    ".crc-form-row, .form-row, .form-group, crux-phone-component, crux-text-component, crux-number-component, crux-email-component, crux-date-component, crux-picklist-component, crux-lookup-component, crux-select-component, crux-dropdown-component, crux-field-component, rec-multi-radio-component, rec-multi-checkbox-component, .crux-field, lyte-field, tr"
   );
   if (row) {
     const rowLabel = row.querySelector("label, .lyteFieldLabel, [cx-prop-label], [lt-prop-label]");
@@ -68,18 +78,25 @@ export function signals(el: Control): string[] {
         captionText(rowLabel) ||
         ""
       ).trim();
-      if (lbl && lbl.length <= 100 && !nearbyLabels.includes(lbl)) {
+      if (lbl && lbl.length <= 100 && lbl.toLowerCase() !== "value" && !nearbyLabels.includes(lbl)) {
         nearbyLabels.push(lbl);
       }
     }
   }
 
-  // Zoho/Lyte components keep their semantic label on a wrapper, not the input.
-  const component = el.closest("[cx-prop-label], [lt-prop-label]");
-  const componentLabel =
-    component?.getAttribute("cx-prop-label") ??
-    component?.getAttribute("lt-prop-label") ??
-    "";
+  // Zoho/Lyte components keep the field's semantic label on an outer
+  // `cx-prop-label` wrapper while inner widgets may carry unit/placeholder props
+  // such as `lt-prop-label="INR"` or `lt-prop-label="value"`.
+  const cxComponent = el.closest("[cx-prop-label]");
+  const cxLabel = cxComponent?.getAttribute("cx-prop-label")?.trim() ?? "";
+  const ltComponent = el.closest("[lt-prop-label]");
+  const rawLtLabel = ltComponent?.getAttribute("lt-prop-label")?.trim() ?? "";
+  const ltLabel = rawLtLabel.toLowerCase() === "value" ? "" : rawLtLabel;
+  const selfLtLabelRaw = el.getAttribute("lt-prop-label")?.trim() ?? "";
+  const selfLtLabel = selfLtLabelRaw.toLowerCase() === "value" ? "" : selfLtLabelRaw;
+  const isRadioOrCheckbox =
+    (el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox")) ||
+    el.getAttribute("role") === "radio";
   const wrapper = el.closest("[data-zcqa]");
   const wrapperName =
     wrapper
@@ -91,18 +108,20 @@ export function signals(el: Control): string[] {
   return [
     ...directLabels,
     el.getAttribute("lt-prop-title") ?? "",
-    el.getAttribute("lt-prop-label") ?? "",
+    ...(isRadioOrCheckbox ? [] : [cxLabel]),
+    selfLtLabel,
     el.getAttribute("title") ?? "",
     el.getAttribute("data-label") ?? "",
     el.getAttribute("data-field") ?? "",
-    componentLabel,
     wrapperName,
     selfZcqa,
     ...(hasDirectLabel ? [] : nearbyLabels),
+    ...(isRadioOrCheckbox ? [cxLabel] : []),
+    ltLabel,
     el.getAttribute("placeholder") ?? el.getAttribute("lt-prop-placeholder") ?? "",
-    (el as HTMLInputElement).name ?? "",
-    el.id ?? "",
-    el.getAttribute("autocomplete") ?? "",
+    (el as HTMLInputElement).name || backedSelect?.name || "",
+    el.id || backedSelect?.id || "",
+    el.getAttribute("autocomplete") ?? backedSelect?.getAttribute("autocomplete") ?? "",
     el instanceof HTMLInputElement && el.type === "email" ? "email" : "",
     el.closest("fieldset")?.querySelector("legend")?.textContent ?? "",
   ];

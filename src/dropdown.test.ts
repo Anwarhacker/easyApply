@@ -63,6 +63,9 @@ describe("isBlankDropdown", () => {
     expect(isBlankDropdown("Please choose")).toBe(true);
     expect(isBlankDropdown("-- Select --")).toBe(true);
     expect(isBlankDropdown("-Select-")).toBe(true);
+    expect(isBlankDropdown("-None-")).toBe(true);
+    expect(isBlankDropdown("-- None --")).toBe(true);
+    expect(isBlankDropdown("Loading...")).toBe(true);
     expect(isBlankDropdown("None")).toBe(true);
     expect(isBlankDropdown("Not specified")).toBe(true);
     expect(isBlankDropdown("0")).toBe(true);

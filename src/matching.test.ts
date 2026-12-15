@@ -122,8 +122,11 @@ describe("field matching", () => {
     "mobile number",
     "phone_number",
   ])("matches %s", (text) => expect(matchField([text])).toBe("mobile"));
-  it("uses alternate signals", () =>
-    expect(matchField(["unknown", "given-name"])).toBe("firstName"));
+  it("uses alternate signals", () => {
+    expect(matchField(["unknown", "given-name"])).toBe("firstName");
+    expect(matchField(["honorific-prefix"])).toBe("salutation");
+    expect(matchField(["tel-national"])).toBe("mobile");
+  });
   it("prefers specific address", () =>
     expect(matchField(["permanent address"])).toBe("permanentAddress"));
   it.each([

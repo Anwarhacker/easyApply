@@ -8,6 +8,12 @@ export interface DropdownState {
   activeOption?: string;
 }
 
+function visibleDropdownText(node: HTMLElement): string {
+  const copy = node.cloneNode(true) as HTMLElement;
+  copy.querySelectorAll("[role='listbox'],lyte-drop-box,lyte-drop-body,.lyteDropdownHidden,[hidden],[aria-hidden='true'],script,style").forEach(child => child.remove());
+  return copy.textContent?.replace(/\s+/g, " ").trim() ?? "";
+}
+
 /** Capture the form-facing state exposed by a native or custom dropdown. */
 export function readDropdownState(element: HTMLElement, trigger: HTMLElement = element): DropdownState {
   if (element instanceof HTMLSelectElement) {
@@ -16,13 +22,18 @@ export function readDropdownState(element: HTMLElement, trigger: HTMLElement = e
   }
   const select = element.querySelector("select");
   const option = select instanceof HTMLSelectElement ? select.selectedOptions[0] : null;
-  const display = element.querySelector<HTMLElement>("[aria-valuetext],[data-selected-value],[data-value],.mat-mdc-select-value,.p-dropdown-label,.ant-select-selection-item,.select2-selection__rendered,[data-radix-select-value],.select__single-value,[class*='singleValue'],.selected-value,[class*='selectedValue'],.select-value");
-  const inputValue = element instanceof HTMLInputElement ? element.value : "";
+  const display = element.querySelector<HTMLElement>("[aria-valuetext],[data-selected-value],[data-value],.lyteDropdownSelection,.mat-mdc-select-value,.mat-select-value-text,.mat-select-value,.p-dropdown-label,.ant-select-selection-item,.select2-selection__rendered,[data-radix-select-value],.select__single-value,[class*='singleValue'],.selected-value,[class*='selectedValue'],.select-value");
+  const input = element instanceof HTMLInputElement ? element : element.querySelector<HTMLInputElement>("input[role='combobox'],input[aria-autocomplete],input[type='search'],lyte-autocomplete input[type='text']");
+  const inputValue = input?.value ?? "";
   const componentValue = (element as HTMLElement & { value?: unknown }).value;
   const hiddenValue = element.querySelector<HTMLInputElement>("input[type='hidden']")?.value ?? "";
-  const value = element.getAttribute("data-selected-value") ?? element.getAttribute("data-value") ?? element.getAttribute("value") ?? element.getAttribute("lt-prop-selected") ?? trigger.getAttribute("data-selected-value") ?? trigger.getAttribute("data-value") ?? (hiddenValue || inputValue || (typeof componentValue === "string" ? componentValue : ""));
-  const ownText = trigger === element && !trigger.querySelector("[role='option'],[role='listbox']") ? trigger.textContent?.trim() : "";
-  const text = display?.getAttribute("aria-valuetext")?.trim() || display?.textContent?.trim() || trigger.getAttribute("aria-valuetext")?.trim() || (trigger === element ? ownText : trigger.textContent?.trim()) || "";
+  const nestedSelected = element.querySelector<HTMLElement>("[data-selected-value],[data-selected],[lt-prop-selected]");
+  const value = element.getAttribute("data-selected-value") ?? element.getAttribute("data-selected") ?? element.getAttribute("data-value") ?? element.getAttribute("value") ?? element.getAttribute("lt-prop-selected") ?? trigger.getAttribute("data-selected-value") ?? trigger.getAttribute("data-value") ?? nestedSelected?.getAttribute("data-selected-value") ?? nestedSelected?.getAttribute("data-selected") ?? nestedSelected?.getAttribute("lt-prop-selected") ?? (hiddenValue || inputValue || (typeof componentValue === "string" ? componentValue : ""));
+  const resolvedTrigger = trigger === element
+    ? (element.querySelector<HTMLElement>("lyte-drop-button,.lyteDummyEventContainer,[role='combobox'],[aria-haspopup='listbox']") ?? element)
+    : trigger;
+  const ownText = visibleDropdownText(resolvedTrigger);
+  const text = display?.getAttribute("aria-valuetext")?.trim() || display?.textContent?.trim() || trigger.getAttribute("aria-valuetext")?.trim() || ownText || "";
   return {
     value: value.trim(),
     text,

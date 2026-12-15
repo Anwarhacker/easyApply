@@ -22,6 +22,15 @@ describe("selection engine option resolution", () => {
     ])).toBeNull();
   });
 
+  it("matches radio experience ranges when field context is supplied", () => {
+    const choices = [
+      { value: "0-3", text: "0-3", element: "r1" },
+      { value: "3-5", text: "3-5", element: "r2" },
+    ];
+    expect(matchRadioChoice("2", choices, "totalExperience")?.element).toBe("r1");
+    expect(matchRadioChoice("4", choices, "totalExperience")?.element).toBe("r2");
+  });
+
   it("checks a selected option against the requested answer", () => {
     expect(optionMatchesAnswer("Bachelor of Technology", { value: "ug", text: "Bachelor of Technology" }, "degree")).toBe(true);
     expect(optionMatchesAnswer("Male", { value: "F", text: "Female" }, "gender")).toBe(false);

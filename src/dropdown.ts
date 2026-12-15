@@ -204,7 +204,8 @@ export function isBlankDropdown(valStr: string): boolean {
   if (!valStr || !valStr.trim()) return true;
   const s = valStr.trim().toLowerCase();
   return (
-    /^(select|choose|please select|please choose|none|not specified|-- select --|- select -)\b/i.test(s) ||
+    /^(select|choose|please select|please choose|none|not specified|-- select --|- select -|-+none-+|loading(?:\.{3})?)\b/i.test(s) ||
+    /^-+\s*(?:none|select)\s*-*$/i.test(s) ||
     s.startsWith("--") ||
     s.startsWith("-select") ||
     s === "0" ||

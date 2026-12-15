@@ -11,9 +11,9 @@ export function memoryQuestion(el: Element): string {
   // Any sensitive surrounding hint blocks learning, even if the short label looks innocuous.
   if (hints.some(sensitiveMemoryQuestion)) return "";
   const labelledBy = (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim();
-  const group = radio ? el.closest("[role='radiogroup'],fieldset") : null;
-  const groupLabel = group?.getAttribute("aria-label") || (group?.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ") || group?.querySelector("legend")?.textContent || "";
-  const label = (radio ? groupLabel : ((el.labels?.length ? hints[0] : null) ?? el.getAttribute("aria-label") ?? (labelledBy || el.getAttribute("placeholder")) ?? "")).trim();
+  const group = radio ? el.closest("[role='radiogroup'],fieldset,rec-multi-radio-component") : null;
+  const groupLabel = group?.getAttribute("aria-label") || group?.getAttribute("cx-prop-label") || (group?.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ") || group?.querySelector("legend")?.textContent || "";
+  const label = (radio ? groupLabel : ((el.labels?.length ? hints[0] : null) ?? el.closest("[cx-prop-label]")?.getAttribute("cx-prop-label") ?? el.getAttribute("aria-label") ?? (labelledBy || el.getAttribute("placeholder")) ?? "")).trim();
   return safeMemoryQuestion(label) ? label : "";
 }
 export function installFieldMemory() {

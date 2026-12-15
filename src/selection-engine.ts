@@ -11,12 +11,12 @@ export interface RadioChoice<T = unknown> {
 const radioNormalize = (value: string) => value.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** Resolve a radio answer only when exactly one enabled option matches. */
-export function matchRadioChoice<T>(answer: string, choices: RadioChoice<T>[]): RadioChoice<T> | null {
+export function matchRadioChoice<T>(answer: string, choices: RadioChoice<T>[], field?: string): RadioChoice<T> | null {
   if (!answer.trim()) return null;
   const enabled = choices.filter(choice => !choice.disabled && (choice.text.trim() || choice.value.trim()));
   const exact = enabled.filter(choice => radioNormalize(choice.text) === radioNormalize(answer) || radioNormalize(choice.value) === radioNormalize(answer));
   if (exact.length) return exact.length === 1 ? exact[0] : null;
-  const match = matchSelectOption(answer, enabled.map(choice => ({ value: choice.value, text: choice.text, choice })));
+  const match = matchSelectOption(answer, enabled.map(choice => ({ value: choice.value, text: choice.text, choice })), field);
   return match?.choice ?? null;
 }
 
@@ -32,12 +32,21 @@ export function radioGroupChoices(radio: Element): RadioChoice<HTMLElement>[] {
     : radio.closest<HTMLElement>("[role='radiogroup']")
       ? [...radio.closest<HTMLElement>("[role='radiogroup']")!.querySelectorAll<HTMLElement>("[role='radio']")]
       : [radio as HTMLElement];
-  return peers.map(peer => ({
-    value: peer instanceof HTMLInputElement ? peer.value : peer.getAttribute("data-value") || peer.getAttribute("value") || peer.getAttribute("aria-valuetext") || "",
-    text: (peer instanceof HTMLInputElement ? [...(peer.labels ?? [])].map(label => label.textContent ?? "").join(" ").trim() : peer.getAttribute("aria-label") || peer.getAttribute("aria-labelledby")?.split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" ").trim() || peer.textContent?.trim()) || peer.getAttribute("title") || "",
-    element: peer,
-    disabled: (peer instanceof HTMLInputElement && peer.disabled) || peer.matches(":disabled,[aria-disabled='true']"),
-  }));
+  return peers.map(peer => {
+    const labelText = peer instanceof HTMLInputElement
+      ? [...(peer.labels ?? [])].map(label => label.textContent ?? "").join(" ").trim()
+      : "";
+    const ariaText = peer.getAttribute("aria-label") ||
+      peer.getAttribute("aria-labelledby")?.split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" ").trim() ||
+      peer.closest("[lt-prop-label]")?.getAttribute("lt-prop-label")?.trim() || "";
+    const text = (labelText || ariaText || (!(peer instanceof HTMLInputElement) ? peer.textContent?.trim() : "") || peer.getAttribute("title") || "").trim();
+    return {
+      value: peer instanceof HTMLInputElement ? peer.value : peer.getAttribute("data-value") || peer.getAttribute("value") || peer.getAttribute("aria-valuetext") || "",
+      text,
+      element: peer,
+      disabled: (peer instanceof HTMLInputElement && peer.disabled) || peer.matches(":disabled,[aria-disabled='true']"),
+    };
+  });
 }
 
 export function selectRadioChoice(radio: HTMLElement): boolean {
