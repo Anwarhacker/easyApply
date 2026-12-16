@@ -4,7 +4,17 @@ import { applicationSchema } from "./security";
 import { savedAnswerSchema, type SavedAnswer } from "./answer-library";
 import { customEntrySchema, type CustomEntry } from "./custom-info";
 import { migrateProfile } from "./fresher";
-import { getStoredResumeDirect, saveStoredResumeItemDirect, deleteStoredResumeDirect, listStoredResumeIdsDirect, type StoredResume } from "./resume-vault";
+import { questionKey } from "./field-memory";
+import {
+  getStoredResumeDirect,
+  saveStoredResumeItemDirect,
+  deleteStoredResumeDirect,
+  listStoredResumeIdsDirect,
+  resumeItemSchema,
+  validateResumeItemData,
+  type StoredResume,
+} from "./resume-vault";
+import { withLocks } from "./locks";
 
 const formatVersion = 2;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -17,7 +27,6 @@ const profileList = z.array(profileSchema).max(100).refine(rows => new Set(rows.
 const appList = z.array(applicationSchema).max(5000).refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "Application IDs must be unique.");
 const answerList = z.array(savedAnswerSchema).max(500);
 const customList = z.record(z.string().max(100), z.array(customEntrySchema).max(100)).refine(rows=>Object.keys(rows).length<=100,"At most 100 profiles can have custom information.");
-const resumeItemSchema=z.object({ name:z.string().max(255), size:z.number().int().min(1).max(10*1024*1024), type:z.enum(["application/pdf","application/vnd.openxmlformats-officedocument.wordprocessingml.document","text/plain"]), dataBase64:z.string().max(15*1024*1024).regex(/^data:[^;,]+;base64,[A-Za-z0-9+/]*={0,2}$/), updatedAt:z.iso.datetime() }).strict();
 const resumeSchema = z.record(z.string().max(100), resumeItemSchema).refine(rows=>Object.keys(rows).length<=100,"At most 100 stored resumes can be imported.");
 
 function rejectUnknownKeys(value:unknown, allowed:string[], context:string) {
@@ -65,17 +74,14 @@ function validateData(input: unknown): Payload {
   ])).refine(rows=>Object.keys(rows).length<=100,"At most 100 learning preferences can be imported.").parse(data.learningPreferences);
   if (data.resumes !== undefined) {
     const resumes=resumeSchema.parse(data.resumes);
-    for (const resume of Object.values(resumes)) {
-      const [header,payload]=resume.dataBase64.split(",",2);
-      if (header!==`data:${resume.type};base64` || atob(payload).length!==resume.size) throw Error("A stored resume has invalid file data or a mismatched size/type.");
-    }
+    for (const resume of Object.values(resumes)) validateResumeItemData(resume);
     output.resumes = resumes;
   }
   return output;
 }
 
 export async function createBackup(selected: Category[] = [...categories]): Promise<Backup> {
-  const raw = await chrome.storage.local.get(["profiles", "applications", "activeProfileId", "easyapply.answer-library", "easyapply.backup.last-export", "onboarding:v2"]);
+  const raw = await chrome.storage.local.get(["profiles", "applications", "activeProfileId", "easyapply.answer-library"]);
   const all: Payload = {};
   if (selected.includes("profiles")) all.profiles = profileList.parse((Array.isArray(raw.profiles) ? raw.profiles : []).map(migrateProfile));
   if (selected.includes("applications")) all.applications = appList.parse(raw.applications ?? []);
@@ -241,7 +247,17 @@ async function planImport(backup:Backup, mode:"merge"|"replace"):Promise<ImportP
   const nextApplications=data.applications?byIdMerge(oldApplications,data.applications,replace):oldApplications;
   const answerById=data.answerLibrary?byIdMerge(oldAnswers,data.answerLibrary,replace):oldAnswers;
   const answerQuestions=new Map<string,SavedAnswer>();
-  for(const answer of answerById) answerQuestions.set(answer.question.trim().toLowerCase().replace(/\s+/g," "),answer);
+  for(const answer of answerById) {
+    const key=questionKey(answer.question);
+    const existing=answerQuestions.get(key);
+    if(!existing) { answerQuestions.set(key,answer); continue; }
+    const previousAnswers=[...new Set([
+      ...answer.previousAnswers,
+      ...existing.previousAnswers,
+      ...(existing.answer===answer.answer?[]:[existing.answer]),
+    ])].filter(prev=>prev!==answer.answer).slice(-10);
+    answerQuestions.set(key, previousAnswers.length===answer.previousAnswers.length ? answer : { ...answer, previousAnswers });
+  }
   const nextAnswers=[...answerQuestions.values()];
   const writes:Record<string,unknown>={}; const removeKeys:string[]=[];
   if(data.profiles) writes.profiles=profiles;
@@ -284,8 +300,23 @@ export async function previewBackupImport(backup:Backup,mode:"merge"|"replace"):
 }
 
 export async function importBackup(backup: Backup, mode:"merge"|"replace"): Promise<ImportPreview> {
-  const plan=await planImport(backup,mode);
-  try {
+  const validated = validateBackupEnvelope(backup);
+  return withLocks([
+    "easyapply-backup-import",
+    "easyapply-field-memory",
+    "easyapply-applications",
+    "easyapply-answer-library",
+  ], async () => {
+    const currentKeys = Object.keys(await chrome.storage.local.get(null));
+    const customIds = new Set<string>([
+      ...currentKeys.filter(key => key.startsWith("custom:")).map(key => key.slice(7)),
+      ...Object.keys(validated.data.customEntries ?? {}),
+      ...(validated.data.profiles ?? []).map(profile => profile.id),
+    ]);
+    const tailLocks = [...[...customIds].sort().map(id => `easyApply-custom:${id}`), "easyapply-resumes"];
+    return withLocks(tailLocks, async () => {
+      const plan=await planImport(validated,mode);
+      try {
     if(Object.keys(plan.writes).length) await chrome.storage.local.set(plan.writes);
     if(plan.removeKeys.length) await chrome.storage.local.remove(plan.removeKeys);
     for(const id of plan.removeResumeIds) await deleteStoredResumeDirect(id);
@@ -322,4 +353,6 @@ export async function importBackup(backup: Backup, mode:"merge"|"replace"): Prom
     if(failures.length) throw new Error(`Import failed (${error instanceof Error?error.message:"storage error"}). Recovery was incomplete: ${failures.join("; ")}.` ,{cause:error});
     throw new Error(`Import failed. Previous data was restored: ${error instanceof Error?error.message:"storage error"}`,{cause:error});
   }
+    });
+  });
 }

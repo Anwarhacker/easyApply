@@ -96,11 +96,40 @@ const matchingAliases = Object.entries(aliases).flatMap(([key, words]) =>
     .filter(Boolean).map(word => ({ key: key as MatchedField, word })),
 );
 
+const exactAliasMap = new Map<string, MatchedField[]>();
+const wordAliasIndex = new Map<string, { key: MatchedField; word: string }[]>();
+for (const entry of matchingAliases) {
+  const exactList = exactAliasMap.get(entry.word) ?? [];
+  exactList.push(entry.key);
+  exactAliasMap.set(entry.word, exactList);
+  if (entry.word.length >= 5 || entry.word === "gpa" || entry.word === "cgpa") {
+    const tokens = entry.word.split(" ");
+    const anchor = tokens.reduce((longest, token) => (token.length > longest.length ? token : longest), tokens[0]);
+    const list = wordAliasIndex.get(anchor) ?? [];
+    list.push(entry);
+    wordAliasIndex.set(anchor, list);
+  }
+}
+
 function matchSignal(signal: string): { key: MatchedField | null; recognized: boolean } {
-  const exact = matchingAliases.filter(alias => alias.word === signal);
-  const candidates = exact.length ? exact : matchingAliases.filter(({ word }) =>
-    (word.length >= 5 || word === "gpa" || word === "cgpa") &&
-    (` ${signal} `).includes(` ${word} `));
+  const exactKeys = exactAliasMap.get(signal);
+  if (exactKeys) {
+    const unique = new Set(exactKeys);
+    return { key: unique.size === 1 ? [...unique][0] : null, recognized: true };
+  }
+  const words = new Set(signal.split(" "));
+  const seen = new Set<{ key: MatchedField; word: string }>();
+  const padded = ` ${signal} `;
+  const candidates: { key: MatchedField; word: string }[] = [];
+  for (const w of words) {
+    const bucket = wordAliasIndex.get(w);
+    if (!bucket) continue;
+    for (const entry of bucket) {
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      if (padded.includes(` ${entry.word} `)) candidates.push(entry);
+    }
+  }
   // A specific phrase explains its generic subphrase (permanent address vs
   // address). Two independent concepts, however, must not win by string length.
   const specific = candidates.filter(candidate => !candidates.some(other =>

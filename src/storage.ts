@@ -5,6 +5,7 @@ import { z } from "zod";
 import { migrateProfile } from "./fresher";
 import { mergeProfileEdits } from "./profile-edits";
 import { mergeApplicationChanges, sameApplication } from "./application-tracker";
+import { withLock } from "./locks";
 const profilesSchema = z.array(profileSchema).max(100).refine(profiles => new Set(profiles.map(p => p.id)).size === profiles.length, "Profile IDs must be unique");
 export async function restrictStorage() {
   await chrome.storage.local.setAccessLevel({
@@ -65,10 +66,12 @@ export async function patchProfileValues(baseline: Profile, values: Partial<Prof
   });
 }
 export async function saveActiveProfile(id: string) {
-  const { profiles } = await readData();
-  if (id && !profiles.some((p) => p.id === id))
-    throw Error("This profile is no longer available. Choose a saved profile.");
-  await chrome.storage.local.set({ activeProfileId: id });
+  return withLock("easyapply-field-memory", async () => {
+    const { profiles } = await readData();
+    if (id && !profiles.some((p) => p.id === id))
+      throw Error("This profile is no longer available. Choose a saved profile.");
+    await chrome.storage.local.set({ activeProfileId: id });
+  });
 }
 export async function saveApplications(applications: Application[]) {
   await chrome.storage.local.set({

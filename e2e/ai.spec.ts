@@ -261,6 +261,10 @@ test("AI drafts, provider boundary and changed-field protection", async () => {
     });
     const popup = await context.newPage();
     await popup.goto(`chrome-extension://${id}/index.html`);
+    const autoAIToggle = popup.getByLabel("Generate and fill AI questions during scan");
+    await expect(autoAIToggle).toBeEnabled();
+    await expect(autoAIToggle).not.toBeChecked();
+    await autoAIToggle.check();
     await expect(
       popup.getByRole("button", { name: "Scan application form", exact: true }),
     ).toBeEnabled();

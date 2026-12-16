@@ -13,20 +13,32 @@ export function signals(el: Control): string[] {
     el.previousElementSibling instanceof HTMLSelectElement
       ? el.previousElementSibling
       : null;
+  const innerTrigger = !el.matches("input,select,textarea")
+    ? el.querySelector<HTMLElement>("input[role='combobox'],input[aria-autocomplete],input[type='search'],[role='combobox'],[aria-haspopup='listbox'],input")
+    : null;
   const labelOwner = backedSelect ?? el;
   const radioGroup = el.closest("[role='radiogroup']");
   const radioGroupLabels = radioGroup ? [
     radioGroup.getAttribute("aria-label") ?? "",
     (radioGroup.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" "),
   ] : [];
+  const readLabelledBy = (node: Element | null) =>
+    (node?.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" ");
+  const ownLabelChild = !el.matches("input,select,textarea,label") ? el.querySelector(":scope > label") : null;
   const directLabels = [
     ...radioGroupLabels,
     ...[...((labelOwner as HTMLInputElement).labels ?? [])].map(captionText),
+    ...(ownLabelChild ? [captionText(ownLabelChild)] : []),
     el.getAttribute("aria-label") ?? "",
-    (el.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" "),
+    readLabelledBy(el),
     ...(backedSelect ? [
       backedSelect.getAttribute("aria-label") ?? "",
-      (backedSelect.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" "),
+      readLabelledBy(backedSelect),
+    ] : []),
+    ...(innerTrigger ? [
+      ...[...((innerTrigger as HTMLInputElement).labels ?? [])].map(captionText),
+      innerTrigger.getAttribute("aria-label") ?? "",
+      readLabelledBy(innerTrigger),
     ] : []),
   ];
   const hasDirectLabel = directLabels.some(text => text.trim());
@@ -47,20 +59,16 @@ export function signals(el: Control): string[] {
       controls.length > 1
     )
       break;
-    const candidates = [...container.querySelectorAll("label,span,p,.lyteFieldLabel,.crux-field-label,.field-label")].filter(
-      (node) => {
-        const target = node.getAttribute("for");
-        return (
-          (!target || target === el.id) &&
-          !node.querySelector("input,textarea,select") &&
-          node.getClientRects().length > 0
-        );
-      },
-    );
-    for (const node of candidates.slice(0, 8)) {
+    for (const node of container.querySelectorAll("label,span,p,.lyteFieldLabel,.crux-field-label,.field-label")) {
+      const target = node.getAttribute("for");
+      if (target && target !== el.id) continue;
+      if (node.querySelector("input,textarea,select")) continue;
       const value = node.textContent?.trim() ?? "";
-      if (value && value.length <= 100 && !nearbyLabels.includes(value))
+      if (!value || value.length > 100 || nearbyLabels.includes(value)) continue;
+      if (node.getClientRects().length > 0) {
         nearbyLabels.push(value);
+        if (nearbyLabels.length >= 8) break;
+      }
     }
   }
 
@@ -118,10 +126,10 @@ export function signals(el: Control): string[] {
     ...(hasDirectLabel ? [] : nearbyLabels),
     ...(isRadioOrCheckbox ? [cxLabel] : []),
     ltLabel,
-    el.getAttribute("placeholder") ?? el.getAttribute("lt-prop-placeholder") ?? "",
-    (el as HTMLInputElement).name || backedSelect?.name || "",
-    el.id || backedSelect?.id || "",
-    el.getAttribute("autocomplete") ?? backedSelect?.getAttribute("autocomplete") ?? "",
+    el.getAttribute("placeholder") ?? el.getAttribute("lt-prop-placeholder") ?? innerTrigger?.getAttribute("placeholder") ?? "",
+    (el as HTMLInputElement).name || backedSelect?.name || (innerTrigger as HTMLInputElement | null)?.name || "",
+    el.id || backedSelect?.id || innerTrigger?.id || "",
+    el.getAttribute("autocomplete") ?? backedSelect?.getAttribute("autocomplete") ?? innerTrigger?.getAttribute("autocomplete") ?? "",
     el instanceof HTMLInputElement && el.type === "email" ? "email" : "",
     el.closest("fieldset")?.querySelector("legend")?.textContent ?? "",
   ];

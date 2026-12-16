@@ -42,8 +42,8 @@ function fieldForControl(el: Control, hints = signals(el), detected = matchField
   // match, provided it is explicitly nested in a DOB context.
   return birthDatePart(el, hints) ? "dob" : detected;
 }
-function supportedDatePicker(el: Control): boolean {
-  return el instanceof HTMLInputElement && el.readOnly && fieldForControl(el) === "dob" && (el.classList.contains("flatpickr-input") || el.classList.contains("hasDatepicker"));
+function supportedDatePicker(el: Control, field = fieldForControl(el)): boolean {
+  return el instanceof HTMLInputElement && el.readOnly && field === "dob" && (el.classList.contains("flatpickr-input") || el.classList.contains("hasDatepicker"));
 }
 
 function radioHasSelection(el: Control): boolean {
@@ -56,12 +56,12 @@ function radioHasSelection(el: Control): boolean {
     .some(peer => peer.name === el.name && peer.form === el.form && peer.checked);
 }
 
-function controlIdentity(el: Control): string {
+function controlIdentity(el: Control, hints?: string[]): string {
   const tag = el.tagName.toLowerCase();
   const input = el as HTMLInputElement;
   if (el.id) return `id:${tag}:${el.id}`;
   if (input.name) return `name:${tag}:${input.name}`;
-  const label = signals(el).find(value => value.trim());
+  const label = (hints ?? signals(el)).find(value => value.trim());
   return label ? `label:${tag}:${normalize(label)}` : "";
 }
 
@@ -106,17 +106,21 @@ let scanId = "",
   scannedAt = 0;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
+const MAX_SCAN_CONTROLS = 300;
+let lastTruncated = 0;
+
 function getAllControls(): Control[] {
   const query =
-    "input,textarea,select,[role='radio'],lyte-dropdown,lyte-select,crm-select,crm-dropdown,crm-multi-select,crux-select,crux-dropdown,crux-select-component,crux-dropdown-component,mat-select,p-dropdown,el-select,v-select,ant-select,lightning-combobox,lightning-base-combobox,.ant-select,.select2-container,.chosen-container,[data-zcui*='select'],[data-zcui*='dropdown'],[data-component*='select'],[data-component*='dropdown'],[data-field-type*='select'],[data-field-type*='dropdown'],[data-ui*='dropdown'],[data-ui*='select'],[data-control*='dropdown'],[data-control*='select'],[data-radix-select-trigger],[data-automation-id*='select'],[data-automation-id*='dropdown'],[role='combobox']:not(input):not(textarea),[role='listbox']:not(input):not(textarea),[aria-haspopup='listbox']:not(input):not(textarea)";
+    "input,textarea,select,[role='radio'],lyte-dropdown,lyte-select,crm-select,crm-dropdown,crm-multi-select,crux-select,crux-dropdown,crux-select-component,crux-dropdown-component,mat-select,p-dropdown,el-select,v-select,ant-select,lightning-combobox,lightning-base-combobox,.ant-select,.select2-container,.chosen-container,.v-select,[data-zcui*='select'],[data-zcui*='dropdown'],[data-component*='select'],[data-component*='dropdown'],[data-field-type*='select'],[data-field-type*='dropdown'],[data-ui*='dropdown'],[data-ui*='select'],[data-control*='dropdown'],[data-control*='select'],[data-radix-select-trigger],[data-automation-id*='select'],[data-automation-id*='dropdown'],[role='combobox']:not(input):not(textarea),[role='listbox']:not(input):not(textarea),[aria-haspopup='listbox']:not(input):not(textarea)";
   const elements = new Set<Control>();
-  function search(node: Document | Element | ShadowRoot) {
+  function search(node: Document | ShadowRoot) {
     node.querySelectorAll<Control>(query).forEach((el) => elements.add(el));
-    node.querySelectorAll("*").forEach((el) => {
-      if (el.shadowRoot) {
-        search(el.shadowRoot);
-      }
-    });
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+    let current = walker.nextNode() as Element | null;
+    while (current) {
+      if (current.shadowRoot) search(current.shadowRoot);
+      current = walker.nextNode() as Element | null;
+    }
   }
   search(document);
   return Array.from(elements);
@@ -128,34 +132,35 @@ function isVisibleControl(el: Control): boolean {
   if (el.closest("#easyapply-host, #easyapply-memory-host")) return false;
   if ((el as HTMLInputElement).disabled || el.matches(":disabled,[aria-disabled='true']")) return false;
   if (el.closest("[hidden],[aria-hidden='true'],[inert]")) return false;
-  if (!el.getClientRects().length) return false;
-  const style = getComputedStyle(el);
-  if (style.visibility === "hidden" || style.display === "none") return false;
   if (el instanceof HTMLSelectElement && (el.classList.contains("select2-hidden-accessible") || !!el.nextElementSibling?.matches(".select2-container, .chosen-container"))) {
     return false;
   }
-  const isCustomDropdown = isDropdownControl(el);
-  if (!isCustomDropdown && ["hidden", "submit", "button", "reset", "password"].includes((el as HTMLInputElement).type)) return false;
+  const inputType = (el as HTMLInputElement).type;
+  if (["hidden", "submit", "button", "reset", "password"].includes(inputType) && !isDropdownControl(el)) return false;
+  if (!el.getClientRects().length) return false;
+  const style = getComputedStyle(el);
+  if (style.visibility === "hidden" || style.display === "none") return false;
   return true;
 }
 
 function deduplicateControls(controls: Control[]): Control[] {
   const visible = controls.filter(isVisibleControl);
+  const dropdownOwners = visible.filter(isDropdownControl);
   const controlledListIds = new Set(
-    visible
-      .filter(el => isDropdownControl(el) && el.getAttribute("role") !== "listbox")
+    dropdownOwners
+      .filter(el => el.getAttribute("role") !== "listbox")
       .flatMap(el => `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean)),
   );
   const withoutOwnedListboxes = visible.filter(el => {
     if (el.getAttribute("role") !== "listbox") return true;
     if (el.id && controlledListIds.has(el.id)) return false;
-    return !el.parentElement?.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crm-multi-select, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, lightning-base-combobox, .ant-select, .select2-container, .chosen-container, [data-zcui*='select'], [data-zcui*='dropdown'], [data-component*='select'], [data-component*='dropdown'], [role='combobox']");
+    return !el.parentElement?.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crm-multi-select, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, lightning-base-combobox, .ant-select, .select2-container, .chosen-container, .v-select, [data-zcui*='select'], [data-zcui*='dropdown'], [data-component*='select'], [data-component*='dropdown'], [role='combobox']");
   });
   return withoutOwnedListboxes.filter(el => {
-    if (withoutOwnedListboxes.some(other => other !== el && isDropdownControl(other) && other.contains(el))) {
+    if (dropdownOwners.some(other => other !== el && other.contains(el))) {
       return false;
     }
-    if (el instanceof HTMLInputElement && el.parentElement?.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crm-multi-select, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, lightning-base-combobox, .ant-select, .select2-container, .chosen-container, [data-zcui*='select'], [data-zcui*='dropdown'], [data-component*='select'], [data-component*='dropdown'], [role='combobox']:not(input)")) {
+    if (el instanceof HTMLInputElement && el.parentElement?.closest("lyte-dropdown, lyte-select, crm-select, crm-dropdown, crm-multi-select, crux-select, crux-dropdown, crux-select-component, crux-dropdown-component, mat-select, p-dropdown, el-select, v-select, ant-select, lightning-combobox, lightning-base-combobox, .ant-select, .select2-container, .chosen-container, .v-select, [data-zcui*='select'], [data-zcui*='dropdown'], [data-component*='select'], [data-component*='dropdown'], [role='combobox']:not(input)")) {
       return false;
     }
     return true;
@@ -207,12 +212,13 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
   const answerRole = answerLibrary.length
     ? extractJobMetadata(document, location.href).position || values.preferredRole
     : values.preferredRole;
-  const matches = deduplicateControls(getAllControls())
+  const allControls = deduplicateControls(getAllControls());
+  lastTruncated = Math.max(0, allControls.length - MAX_SCAN_CONTROLS);
+  const matches = allControls.slice(0, MAX_SCAN_CONTROLS)
     .map((el): Match | null => {
-      if (registry.size >= 300) return null;
       const hints = signals(el);
       if (hints.some(forbidden)) return null;
-      const detection = detectField(el);
+      const detection = detectField(el, hints);
       const field = fieldForControl(el, hints, detection.type),
         id = crypto.randomUUID();
       registry.set(id, el);
@@ -237,7 +243,7 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
         if (pair) phonePairs.set(id, { ...pair, previous: pair.selector.value, options: pair.selector.innerHTML });
       }
       if (field) {
-        value = supportedDatePicker(el) ? value : smartConvert(field, value, el, hints, values);
+        value = supportedDatePicker(el, field) ? value : smartConvert(field, value, el, hints, values);
       }
       if (field?.startsWith("preDegree") && field !== "preDegreeType") {
         const text = hints.map(normalize).join(" ");
@@ -347,7 +353,8 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
       }
       const incompatible = supportedDatePicker(el) ? null : ((el as HTMLInputElement).readOnly || el.getAttribute("aria-readonly") === "true")
         ? "Read-only control requires manual selection" : inputCompatibilityError(el, value);
-      const valStr = controlValue(el).toLowerCase();
+      const currentVal = controlValue(el);
+      const valStr = currentVal.toLowerCase();
       const isBlank = isDropdownControl(el) ? isBlankDropdown(valStr) : !valStr;
       const existingSelection = radioHasSelection(el) || (kind === "checkbox" && (el as HTMLInputElement).checked);
       const blocked = !!incompatible || unmatchedOption || existingSelection || (!["checkbox", "radio"].includes(kind) && !isBlank);
@@ -384,15 +391,15 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
           !legalFields.includes(field ?? "") &&
           !lowConfidence &&
           (["checkbox", "radio"].includes(kind)
-            ? controlValue(el) === "false"
+            ? currentVal === "false"
             : isBlank),
       };
       snapshots.set(id, {
         selectOptions: el instanceof HTMLSelectElement ? el.innerHTML : undefined,
         expectedOptionText,
         expectedAnswer,
-        controlKey: controlIdentity(el),
-        value: controlValue(el),
+        controlKey: controlIdentity(el, hints),
+        value: currentVal,
         kind,
         action: (el as HTMLInputElement).form?.action ?? "",
         match,
@@ -1035,7 +1042,7 @@ window.applyEaseListener = (raw, sender, respond) => {
     if (message.type === "ping") respond({ ready: true });
     if (message.type === "detect") {
       if (message.profileId) fieldMemory.selectProfile(message.profileId);
-      respond({ matches: detect(message.values, message.customFieldAnswers, message.profileId, message.answerLibrary, message.customFieldAnswerKinds), scanId, url: scanUrl });
+      respond({ matches: detect(message.values, message.customFieldAnswers, message.profileId, message.answerLibrary, message.customFieldAnswerKinds), scanId, url: scanUrl, truncated: lastTruncated });
     }
     if (message.type === "fill") {
       fill(

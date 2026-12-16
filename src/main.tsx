@@ -81,13 +81,14 @@ function App() {
   const [trackerDueOnly, setTrackerDueOnly] = useState(() => new URLSearchParams(location.search).get("due") === "1");
   const [scannedAIFields, setScannedAIFields] = useState<ScannedAIField[]>([]);
   const [regeneratingAI, setRegeneratingAI] = useState<string>();
-  const [autoAI, setAutoAI] = useState(true);
+  const [autoAI, setAutoAI] = useState(false);
   const [showAI, setShowAI] = useState(false);
   const smartButton = useRef<HTMLButtonElement>(null);
   const [smartOpen, setSmartOpen] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
   const [matchFilter, setMatchFilter] = useState<MatchStatus | "all">("all");
   const [matchSearch, setMatchSearch] = useState("");
+  const [truncatedCount, setTruncatedCount] = useState(0);
   const [answerQuestion, setAnswerQuestion] = useState(() => new URLSearchParams(location.search).get("question")?.slice(0, 500) ?? "");
   const [answerValue, setAnswerValue] = useState("");
   const [answerError, setAnswerError] = useState("");
@@ -184,7 +185,7 @@ function App() {
       const selected = incoming.find(value => value.id === active);
       const previous = (changes.profiles.oldValue as Profile[] | undefined)?.find(value => value.id === active);
       if (JSON.stringify(previous) !== JSON.stringify(selected)) {
-        setMatches([]); setScanToken(""); setConfirmed(false); setScannedAIFields([]);
+        setMatches([]); setTruncatedCount(0); setScanToken(""); setConfirmed(false); setScannedAIFields([]);
         if (selected && !form.formState.isDirty && !working.current) form.reset(selected);
       }
       if (selected && !form.getFieldState("customFieldAnswers").isDirty)
@@ -267,6 +268,7 @@ function App() {
     setActive(id);
     form.reset(profiles.find((p) => p.id === id) ?? blankProfile());
     setMatches([]);
+    setTruncatedCount(0);
     setIdentity({ pan: "", aadhaar: "" });
     setPass("");
     setConfirmed(false);
@@ -286,6 +288,7 @@ function App() {
   async function scan() {
     setScannedAIFields([]);
     setMatches([]);
+    setTruncatedCount(0);
     setTarget(undefined);
     setConfirmed(false);
     const latest = await readData();
@@ -340,6 +343,7 @@ function App() {
     setTarget(current.id);
     setScanToken(result.scanId);
     setPageUrl(result.url);
+    setTruncatedCount(Number(result.truncated) || 0);
     setMatches(reviewedMatches);
     const suggestedIds: string[] = [...new Set<string>(reviewedMatches.flatMap((match: Match) => match.answerSuggestions?.map(suggestion => suggestion.id) ?? []))];
     for (const id of suggestedIds) void recordAnswerFeedback(id, "suggested").catch(() => {});
@@ -975,7 +979,7 @@ function App() {
                 <div className="scan-ai-heading"><h3>AI application fields</h3><span className="scan-ai-count">{scannedAIFields.length} {scannedAIFields.length === 1 ? "field" : "fields"}</span></div>
                 <p className="hint">Regenerate replaces only this AI-filled answer. Available for two minutes; manual edits are preserved.</p>
                 {scannedAIFields.map(field => <div className="scan-ai-row" key={field.question.id}>
-                  <div><strong title={field.question.question}>{kindLabels[field.question.kind]}</strong><small>{field.receipt ? "Filled by AI" : "Needs review in AI answers"}</small></div>
+                  <div><strong title={field.question.question}>{kindLabels[field.question.kind]}</strong><small>{field.receipt ? "AI-generated · Filled by AI" : "AI-generated · Needs review in AI answers"}</small></div>
                   <button type="button" className="scan-ai-regenerate" disabled={busy || !field.receipt} aria-label={`Regenerate ${field.question.question}`} onClick={() => void run(async () => {
                     if (!profile) return;
                     setRegeneratingAI(field.question.id);
@@ -1095,6 +1099,7 @@ function App() {
                   Unchecked fields stay untouched. Upload documents manually.
                 </p>
                 {matches.some(m => m.confidence !== undefined && m.confidence < 70) && <p className="hint">Low-confidence matches start unchecked and are excluded from Select all. Review the field evidence, then select each one individually if it is correct.</p>}
+                {truncatedCount > 0 && <p className="hint" role="status">Showing the first 300 controls ({truncatedCount} additional {truncatedCount === 1 ? "control was" : "controls were"} omitted to keep scanning responsive).</p>}
                 <p className="destination">
                   Destination: {pageUrl ? new URL(pageUrl).host : ""} · Preview
                   expires in 2 minutes

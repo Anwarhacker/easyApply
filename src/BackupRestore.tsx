@@ -143,7 +143,7 @@ export function BackupRestore() {
   }
   return (
     <section className="card backup-restore" aria-labelledby="backup-heading">
-      <h1 className="text-red-400" id="backup-heading">
+      <h1 id="backup-heading">
         Backup &amp; Restore
       </h1>
       <p>

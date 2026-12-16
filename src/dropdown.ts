@@ -164,7 +164,7 @@ export function isDropdownControl(el: Element): boolean {
   }
   const className = typeof el.className === "string" ? el.className : el.getAttribute?.("class") || "";
   if (
-    /\b(ant-select|select2|select2-container|chosen-container)\b/.test(className) ||
+    /\b(ant-select|select2|select2-container|chosen-container|v-select)\b/.test(className) ||
     /select__control|Select-control/.test(className)
   ) {
     return true;
@@ -731,13 +731,17 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
   const original = readState();
   if ([original.value, original.text].some(value => value && !isBlankDropdown(value))) return false;
   const url = location.href;
+  const rootNode = el.getRootNode() as Document | ShadowRoot;
+  const queryRoots: Array<Document | ShadowRoot> = rootNode !== document ? [rootNode, document] : [document];
   const visible = (item: HTMLElement) => item.isConnected && !!item.getClientRects().length && getComputedStyle(item).visibility !== "hidden" && getComputedStyle(item).display !== "none" && !item.closest("[hidden],[aria-hidden='true'],[aria-disabled='true'],[disabled]");
-  const visibleLists = () => [...document.querySelectorAll<HTMLElement>("[role='listbox']")].filter(visible);
+  const visibleLists = () => [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>("[role='listbox']")]))].filter(visible);
   const beforeLists = new Set(visibleLists());
-  const beforeOptions = new Set([...document.querySelectorAll<HTMLElement>(selector)].filter(visible));
+  const beforeOptions = new Set([...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>(selector)]))].filter(visible));
   const ids = [el, trigger].flatMap(control => `${control.getAttribute("aria-controls") || ""} ${control.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean));
   if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
-  if (searchInput && isBlankDropdown(searchInput.value)) {
+  const typedSearch = Boolean(searchInput && isBlankDropdown(searchInput.value));
+  const priorSearchValue = searchInput?.value ?? "";
+  if (typedSearch && searchInput) {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     if (setter) setter.call(searchInput, targetValue);
     else searchInput.value = targetValue;
@@ -749,11 +753,11 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
     const appeared = lists.filter(list => !beforeLists.has(list));
     let roots: Element[] = related.length ? related : appeared.length ? appeared : trigger.getAttribute("aria-expanded") === "true" && lists.length === 1 ? lists : [];
     if (!roots.length) {
-      const owned = ids.map(id => document.getElementById(id)).filter((item): item is HTMLElement => item instanceof HTMLElement && visible(item));
+      const owned = ids.map(id => rootNode.getElementById?.(id) ?? document.getElementById(id)).filter((item): item is HTMLElement => item instanceof HTMLElement && visible(item));
       roots = owned;
     }
     const nested = roots.flatMap(root => [...root.querySelectorAll<HTMLElement>(selector)]);
-    const loose = [...document.querySelectorAll<HTMLElement>(selector)].filter(item =>
+    const loose = [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>(selector)]))].filter(item =>
       visible(item) && !beforeOptions.has(item) && (item.getAttribute("role") === "option" || !!item.closest("[role='listbox']")));
     const local = el.querySelectorAll<HTMLElement>(selector);
     return [...new Set([...nested, ...loose, ...[...local].filter(visible)])].filter(visible);
@@ -775,7 +779,9 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
     await new Promise(resolve => setTimeout(resolve, 60));
     if (!el.isConnected || location.href !== url) return false;
     const after = readState();
-    const stateChanged = verifyDropdownSelection(beforeClickState, after, [matched.text, matched.value]);
+    const stateChanged =
+      verifyDropdownSelection(beforeClickState, after, [matched.text, matched.value]) ||
+      (typedSearch && after.expanded !== true && verifyDropdownSelection(original, after, [matched.text, matched.value]));
     const expectedValue = [after.value, after.text, after.selected].some(value => !!value && expected(value));
     if (stateChanged && expectedValue) return true;
   }
@@ -789,9 +795,18 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
       await new Promise(resolve => setTimeout(resolve, 60));
       if (!el.isConnected || location.href !== url) return false;
       const after = readState();
-      if (verifyDropdownSelection(beforeClickState, after, [matched.text, matched.value]) &&
+      const stateChanged =
+        verifyDropdownSelection(beforeClickState, after, [matched.text, matched.value]) ||
+        (typedSearch && after.expanded !== true && verifyDropdownSelection(original, after, [matched.text, matched.value]));
+      if (stateChanged &&
         [after.value, after.text, after.selected].some(value => !!value && expected(value))) return true;
     }
+  }
+  if (typedSearch && searchInput && searchInput.isConnected && searchInput.value === targetValue) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (setter) setter.call(searchInput, priorSearchValue);
+    else searchInput.value = priorSearchValue;
+    searchInput.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: priorSearchValue, inputType: "deleteContentBackward" }));
   }
   return false;
 }

@@ -15,6 +15,7 @@ const sessionRemove = vi.fn().mockResolvedValue(undefined);
 let updatedListener: (id: number, change: {status?: string}, tab: chrome.tabs.Tab) => void;
 let menuListener: (info: { menuItemId: string }, tab: chrome.tabs.Tab) => void;
 let commandListener: (name: string, tab: chrome.tabs.Tab) => void;
+let messageListener: (message: unknown, sender: chrome.runtime.MessageSender, sendResponse: (res?: unknown) => void) => boolean | void;
 const tab = { id: 42, url: "https://jobs.example/application" } as chrome.tabs.Tab;
 beforeEach(() => {
   vi.resetModules();
@@ -24,7 +25,7 @@ beforeEach(() => {
   title.mockResolvedValue(undefined);
   vi.mocked(connectToPage).mockResolvedValue(undefined);
   vi.stubGlobal("chrome", {
-    runtime: { id: "test", onInstalled: { addListener: vi.fn() }, onStartup: { addListener: vi.fn() }, onMessage: { addListener: vi.fn() } },
+    runtime: { id: "test", onInstalled: { addListener: vi.fn() }, onStartup: { addListener: vi.fn() }, onMessage: { addListener: (fn: typeof messageListener) => { messageListener = fn; } } },
     contextMenus: { onClicked: { addListener: (fn: typeof menuListener) => { menuListener = fn; } } },
     commands: { onCommand: { addListener: (fn: typeof commandListener) => { commandListener = fn; } } },
     tabs: { sendMessage, onUpdated: {addListener: (fn: typeof updatedListener) => {updatedListener = fn;}}, onRemoved: {addListener: vi.fn()} },
@@ -83,4 +84,41 @@ it("blocks duplicate activations while a fill is pending", async () => {
   expect(connectToPage).toHaveBeenCalledTimes(1);
   finish({ status: "complete" });
   await first;
+});
+
+it("rejects untrusted senders and validates save-stored-resume payloads with Zod", async () => {
+  await import("./background");
+  const untrustedResponse = vi.fn();
+  expect(messageListener(
+    { type: "get-stored-resume", profileId: "p1" },
+    { id: "wrong-extension", frameId: 0 } as chrome.runtime.MessageSender,
+    untrustedResponse,
+  )).toBe(false);
+  expect(messageListener(
+    { type: "get-stored-resume", profileId: "p1" },
+    { id: "test", tab, frameId: 2 } as chrome.runtime.MessageSender,
+    untrustedResponse,
+  )).toBe(false);
+  expect(untrustedResponse).not.toHaveBeenCalled();
+
+  const invalidPayloadResult = await new Promise<Record<string, unknown>>((resolve) => {
+    const keepOpen = messageListener(
+      {
+        type: "save-stored-resume",
+        profileId: "p1",
+        item: {
+          name: "bad.exe",
+          size: 4,
+          type: "application/x-msdownload",
+          dataBase64: "data:text/plain;base64,AAAA",
+          updatedAt: "2026-10-09T00:00:00.000Z",
+        },
+      },
+      { id: "test", tab, frameId: 0 } as chrome.runtime.MessageSender,
+      (res) => resolve(res as Record<string, unknown>),
+    );
+    expect(keepOpen).toBe(true);
+  });
+  expect(typeof invalidPayloadResult.error).toBe("string");
+  expect(invalidPayloadResult.item).toBeUndefined();
 });

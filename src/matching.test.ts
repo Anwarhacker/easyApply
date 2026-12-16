@@ -25,6 +25,7 @@ describe("field matching", () => {
     [["Employer email", "email"], null],
     [["Name of your current employer", "name"], null],
     [["Total experience in years"], "totalExperience"],
+    [["How many years of work experience do you have?"], "totalExperience"],
   ])("respects label meaning and ambiguity for %j", (signals, expected) => {
     expect(matchField(signals)).toBe(expected);
   });

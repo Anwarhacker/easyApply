@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { answerCategorySchema, answerFieldTypeSchema, deleteAnswer, editAnswer, getAnswerLibrary, saveAnswer, type NewSavedAnswer, type SavedAnswer } from "./answer-library";
+import { findDuplicateAnswers } from "./answer-matcher";
 import { memoryAnswerSchema } from "./field-memory";
 import { InfoButton } from "./InfoButton";
 
@@ -28,10 +29,12 @@ export function AnswerLibrary() {
   }
   useEffect(() => { void refresh(); }, []);
 
+  const duplicateGroups = useMemo(() => findDuplicateAnswers(answers), [answers]);
+
   const visible = useMemo(() => answers.filter(item =>
     (category === "all" || item.category === category) && (!favoritesOnly || item.favorite) && (!learnedOnly || item.source === "learned") &&
     `${item.question} ${item.questionVariants.join(" ")} ${item.answer} ${item.tags.join(" ")} ${item.roleTypes.join(" ")}`.toLowerCase().includes(query.trim().toLowerCase())
-  ).sort((a, b) => Number(b.favorite) - Number(a.favorite) || b.updatedAt - a.updatedAt), [answers, category, favoritesOnly, query]);
+  ).sort((a, b) => Number(b.favorite) - Number(a.favorite) || b.updatedAt - a.updatedAt), [answers, category, favoritesOnly, learnedOnly, query]);
 
   function startEdit(item: SavedAnswer) {
     setDraft({ question: item.question, answer: item.answer, category: item.category, tags: [...item.tags], roleTypes: [...item.roleTypes], favorite: item.favorite, questionVariants: [...item.questionVariants], fieldType: item.fieldType });
@@ -70,6 +73,7 @@ export function AnswerLibrary() {
 
   return <section className="answer-library" aria-labelledby="answer-library-title">
     <header><div><h2 id="answer-library-title">Answer Library</h2><p>Save reusable application answers. Suggestions are reviewed before they can be filled into a form.</p></div><span>{answers.length} / 500 saved · {answers.filter(item => item.source === "learned").length} learned</span></header>
+    {duplicateGroups.length > 0 && <p role="status">Detected {duplicateGroups.length} duplicate question {duplicateGroups.length === 1 ? "group" : "groups"} with normalized matching text. Review and remove redundant entries.</p>}
     <form id="answer-library-editor" className="answer-library-editor" onSubmit={event => void submit(event)}>
       <h3 className="help-inline">{editingId ? "Edit saved answer" : "Add an answer"}<InfoButton label="Add or edit an answer" content="Save an ordinary application answer for later suggestions. Answers are stored in this Chrome profile, and you review suggestions before using them." /></h3>
       <label>Question<input required minLength={3} maxLength={300} value={draft.question} onChange={event => setDraft({ ...draft, question: event.target.value })} /></label>

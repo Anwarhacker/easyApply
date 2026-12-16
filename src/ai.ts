@@ -98,7 +98,9 @@ export function redactContact(text: string): string {
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email removed]")
     .replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, "[identity removed]")
     .replace(/\b\d{4}[ -]?\d{4}[ -]?\d{4}\b/g, "[identity removed]")
-    .replace(/(?:\+\d[\d ()-]{8,}\d|\b\d{10,}\b)/g, "[phone removed]");
+    .replace(/(?:\+\d[\d ()-]{8,}\d|\b\d{10,}\b)/g, "[phone removed]")
+    .replace(/(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/[^\s,;)]+/gi, "[profile link removed]")
+    .replace(/(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9-]+(?:\/(?=\s|$|[),.;]))?(?=\s|$|[),.;])/gi, "[profile link removed]");
 }
 export function careerFacts(
   values: Record<string, string>,

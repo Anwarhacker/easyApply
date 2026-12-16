@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchRadioChoice, optionMatchesAnswer } from "./selection-engine";
-import { verifyDropdownSelection } from "./dropdown-state";
+import { verifyDropdownSelection, readDropdownState } from "./dropdown-state";
 
 describe("selection engine option resolution", () => {
   it("matches radio values and normalized labels", () => {
@@ -45,4 +45,20 @@ describe("dropdown state verification", () => {
     expect(verifyDropdownSelection(before, { ...before, selected: "india-option" }, "India")).toBe(false);
   });
 
+  it("ignores option data-value nodes inside hidden listboxes when reading state", () => {
+    const fakeOption = {
+      textContent: "Remote",
+      getAttribute: () => null,
+      closest: (sel: string) => sel.includes("[role='listbox']") ? ({}) : null,
+    };
+    const fakeDropdown = {
+      tagName: "DIV",
+      querySelector: () => null,
+      querySelectorAll: (sel: string) => sel.includes("[data-value]") ? [fakeOption] : [],
+      getAttribute: () => null,
+      cloneNode: () => ({ querySelectorAll: () => [], textContent: "" }),
+    } as unknown as HTMLElement;
+    expect(readDropdownState(fakeDropdown).text).toBe("");
+    expect(readDropdownState(fakeDropdown).value).toBe("");
+  });
 });

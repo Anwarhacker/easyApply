@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getAnswerLibrary } from "./answer-library";
 import { InfoButton } from "./InfoButton";
+import { withLock } from "./locks";
 export function LearningSettings({profileId, count}: {profileId: string; count: number}) {
   const [enabled, setEnabled] = useState(false), [busy, setBusy] = useState(true), [error, setError] = useState("");
   const [learnedCount, setLearnedCount] = useState(0);
@@ -30,13 +31,13 @@ export function LearningSettings({profileId, count}: {profileId: string; count: 
   return <section className="learning-settings" aria-label="Answer learning">
     <div className="help-inline"><label><input type="checkbox" checked={enabled} disabled={busy} onChange={async event => {
       const next = event.target.checked; const previous = enabled; setEnabled(next); setBusy(true); setError("");
-      try { await chrome.storage.local.set({[key]:next}); setEnabled(next); }
+      try { await withLock("easyapply-field-memory", () => chrome.storage.local.set({[key]:next})); setEnabled(next); }
       catch { setEnabled(previous); setError("Could not save learning preference. Please retry."); }
       finally { setBusy(false); }
     }} /> Learn new answers automatically</label><InfoButton label="Automatic answer learning" content="When enabled, new ordinary answers can be saved to the Answer Library after you answer a supported question and leave the field. With this off, easyApply asks before saving." /></div>
     <div className="help-inline"><label><input type="checkbox" checked={autofill} disabled={busy} onChange={async event => {
       const next = event.target.checked; const previous = autofill; setAutofill(next); setBusy(true); setError("");
-      try { await chrome.storage.local.set({[autofillKey]:next}); setAutofill(next); }
+      try { await withLock("easyapply-field-memory", () => chrome.storage.local.set({[autofillKey]:next})); setAutofill(next); }
       catch { setAutofill(previous); setError("Could not save the automatic use preference. Please retry."); }
       finally { setBusy(false); }
     }} /> Preselect high-confidence verified learned answers (review before filling)</label><InfoButton label="Preselect verified learned answers" content="When enabled, only a high-confidence verified learned answer with a clear lead over other suggestions starts selected. Review it before filling." /></div>

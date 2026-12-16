@@ -244,6 +244,8 @@ export const fresherAliases: Record<FresherField, string[]> = {
     "total years of experience",
     "total experience years",
     "years of experience",
+    "years of work experience",
+    "how many years of work experience",
     "experience in years",
     "overall experience",
     "experience range",

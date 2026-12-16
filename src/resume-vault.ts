@@ -2,6 +2,9 @@
 // Local resume document storage & file injection helper.
 // Stores resume PDF/DOCX file in IndexedDB so it stays local and can be used on job forms.
 
+import { z } from "zod";
+import { withLock } from "./locks";
+
 export interface StoredResume {
   name: string;
   size: number;
@@ -10,7 +13,35 @@ export interface StoredResume {
   updatedAt: string;
 }
 
+export const RESUME_MIME_TYPES = [
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+] as const;
+
 export const MAX_RESUME_BYTES = 10 * 1024 * 1024;
+
+export const resumeItemSchema = z.object({
+  name: z.string().min(1).max(255),
+  size: z.number().int().min(1).max(MAX_RESUME_BYTES),
+  type: z.enum(RESUME_MIME_TYPES),
+  dataBase64: z.string().max(15 * 1024 * 1024).regex(/^data:[^;,]+;base64,[A-Za-z0-9+/]*={0,2}$/),
+  updatedAt: z.iso.datetime(),
+}).strict();
+
+export function validateResumeItemData(resume: StoredResume): StoredResume {
+  const [header, payload] = resume.dataBase64.split(",", 2);
+  let decodedLength: number;
+  try {
+    decodedLength = atob(payload ?? "").length;
+  } catch {
+    throw Error("A stored resume has invalid file data or a mismatched size/type.");
+  }
+  if (header !== `data:${resume.type};base64` || decodedLength !== resume.size) {
+    throw Error("A stored resume has invalid file data or a mismatched size/type.");
+  }
+  return resume;
+}
 export function acceptsResumeFile(file: Pick<File, "name" | "type">, accept: string): boolean {
   const options = accept.split(",").map(option => option.trim().toLowerCase()).filter(Boolean);
   return !options.length || options.some(option => option === "*/*" || (option.startsWith(".")
@@ -163,7 +194,7 @@ export async function saveStoredResume(
     return item;
   }
 
-  return saveStoredResumeItemDirect(profileId, item);
+  return withLock("easyapply-resumes", () => saveStoredResumeItemDirect(profileId, item));
 }
 
 /**
@@ -194,7 +225,7 @@ export async function deleteStoredResume(profileId: string): Promise<void> {
       return;
   }
 
-  return deleteStoredResumeDirect(profileId);
+  return withLock("easyapply-resumes", () => deleteStoredResumeDirect(profileId));
 }
 
 /**

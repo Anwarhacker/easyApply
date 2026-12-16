@@ -28,7 +28,17 @@ Preview state is held in the content-script instance and expires after `PREVIEW_
 
 `src/model.ts`, `src/security.ts`, and domain schemas validate data at storage boundaries. `src/storage.ts` uses the Web Locks API for concurrent tracker edits and selected profile/answer operations. `src/backup.ts` validates versioned imports, computes a preview, applies only included categories, verifies storage writes, and attempts recovery if a write fails. PAN/Aadhaar vault records and saved account credentials are excluded from ordinary backups. Resume file data can be included when the user selects that category.
 
-The backup transaction spans Chrome storage and IndexedDB. A failed operation triggers rollback and verification; if recovery itself cannot be verified, the UI reports incomplete recovery. Concurrent writes from another extension window during an import are not globally serialized across every storage subsystem and remain a risk to address before claiming atomic multi-window imports.
+The backup transaction spans Chrome storage and IndexedDB. `importBackup` acquires Web Locks in canonical order (`easyapply-backup-import` -> `easyapply-field-memory` -> `easyapply-applications` -> `easyapply-answer-library` -> sorted `easyApply-custom:<id>` -> `easyapply-resumes`), matching single-store callers (`storage.ts`, `answer-library.ts`, `custom-info.ts`, `resume-vault.ts`, `LearningSettings.tsx`, `background.ts`) to prevent concurrent writes or deadlocks across extension contexts. Because Chrome storage and IndexedDB do not share an OS-level atomic commit primitive, a failed JS/storage operation triggers snapshot rollback and verification (reporting incomplete recovery if rollback fails), while abrupt browser process termination mid-write remains an inherent platform boundary.
+
+## Plaintext vs encrypted storage
+
+| Store / Record | Encryption status | Contents & boundary |
+| --- | --- | --- |
+| Job profiles (`profiles`), active selection, custom entries (`custom:*`), tracker (`applications`), Answer Library (`easyapply.answer-library`), learning preferences | Plaintext in `chrome.storage.local` | Restricted to `TRUSTED_CONTEXTS`; excluded from cloud sync |
+| Resume files (`resumes` in IndexedDB) | Plaintext binary/base64 in extension IndexedDB | Local to Chrome profile; included in optional backups |
+| Identity vault (`vault:<profileId>` in `chrome.storage.local`) | **Encrypted** (AES-256-GCM + PBKDF2-SHA256 `310,000` iterations + per-profile AAD) | Stores PAN and Aadhaar only; passphrase never saved; excluded from backups & AI |
+| Saved accounts (`easyapply.accounts.vault`) & persistent Groq key (`easyapply.ai.encrypted-key`) | **Encrypted** (AES-256-GCM via non-exportable `CryptoKey` in IndexedDB) | Device-bound decryption without passphrase; excluded from backups & AI |
+| Session Groq key (`easyapply.ai.session`) & pending prompts (`chrome.storage.session`) | Plaintext in memory-backed Chrome session storage | Restricted to `TRUSTED_CONTEXTS`; cleared on browser restart or expiry |
 
 ## AI request flow
 

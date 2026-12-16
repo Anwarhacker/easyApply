@@ -10,7 +10,10 @@ import {
   getStoredResumeDirect,
   saveStoredResumeItemDirect,
   deleteStoredResumeDirect,
+  resumeItemSchema,
+  validateResumeItemData,
 } from "./resume-vault";
+import { withLock } from "./locks";
 import contentPath from "./content?script";
 import { STEP_WINDOW_MS } from "./step-monitor";
 const stepKey = (tabId: number) => `easyapply-step:${tabId}`;
@@ -215,21 +218,30 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "get-stored-resume") {
-    getStoredResumeDirect(message.profileId)
+    Promise.resolve()
+      .then(() => z.string().trim().max(100).parse(message.profileId ?? ""))
+      .then((profileId) => withLock("easyapply-resumes", () => getStoredResumeDirect(profileId)))
       .then((resume) => sendResponse({ resume }))
-      .catch((err) => sendResponse({ error: String(err) }));
+      .catch((err) => sendResponse({ error: err instanceof Error ? err.message : "Invalid resume request." }));
     return true;
   }
   if (message?.type === "save-stored-resume" && message.item) {
-    saveStoredResumeItemDirect(message.profileId, message.item)
+    Promise.resolve()
+      .then(() => ({
+        profileId: z.string().trim().max(100).parse(message.profileId ?? ""),
+        item: validateResumeItemData(resumeItemSchema.parse(message.item)),
+      }))
+      .then(({ profileId, item }) => withLock("easyapply-resumes", () => saveStoredResumeItemDirect(profileId, item)))
       .then((item) => sendResponse({ item }))
-      .catch((err) => sendResponse({ error: String(err) }));
+      .catch((err) => sendResponse({ error: err instanceof Error ? err.message : "Invalid resume payload." }));
     return true;
   }
   if (message?.type === "delete-stored-resume") {
-    deleteStoredResumeDirect(message.profileId)
+    Promise.resolve()
+      .then(() => z.string().trim().max(100).parse(message.profileId ?? ""))
+      .then((profileId) => withLock("easyapply-resumes", () => deleteStoredResumeDirect(profileId)))
       .then(() => sendResponse({ deleted: true }))
-      .catch((err) => sendResponse({ error: String(err) }));
+      .catch((err) => sendResponse({ error: err instanceof Error ? err.message : "Invalid resume deletion request." }));
     return true;
   }
   return false;

@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $workspaceRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $workspaceRoot
 try {

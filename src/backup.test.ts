@@ -3,18 +3,24 @@ import { createBackup, parseBackup, importBackup, previewBackupImport, type Back
 import { savedAnswerSchema } from "./answer-library";
 import { blankProfile } from "./model";
 
+import { saveActiveProfile, patchProfileValues } from "./storage";
+
 const resumeStore = vi.hoisted(() => ({ items:new Map<string, {name:string;size:number;type:string;dataBase64:string;updatedAt:string}>(), failBeforeNames:new Set<string>(), failAfterNames:new Set<string>() }));
-vi.mock("./resume-vault", () => ({
-  getStoredResumeDirect:async (id:string)=>resumeStore.items.get(id)??null,
-  listStoredResumeIdsDirect:async ()=>[...resumeStore.items.keys()],
-  saveStoredResumeItemDirect:async (id:string,item:{name:string;size:number;type:string;dataBase64:string;updatedAt:string})=>{
-    if(resumeStore.failBeforeNames.has(item.name) || item.name==="new.txt"&&!resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure");
-    resumeStore.items.set(id,item);
-    if(resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure after write");
-    return item;
-  },
-  deleteStoredResumeDirect:async (id:string)=>{resumeStore.items.delete(id);},
-}));
+vi.mock("./resume-vault", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./resume-vault")>();
+  return {
+    ...actual,
+    getStoredResumeDirect:async (id:string)=>resumeStore.items.get(id)??null,
+    listStoredResumeIdsDirect:async ()=>[...resumeStore.items.keys()],
+    saveStoredResumeItemDirect:async (id:string,item:{name:string;size:number;type:string;dataBase64:string;updatedAt:string})=>{
+      if(resumeStore.failBeforeNames.has(item.name) || item.name==="new.txt"&&!resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure");
+      resumeStore.items.set(id,item);
+      if(resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure after write");
+      return item;
+    },
+    deleteStoredResumeDirect:async (id:string)=>{resumeStore.items.delete(id);},
+  };
+});
 
 function file(value: unknown, name="backup.json") {
   return new File([JSON.stringify(value)], name, {type:"application/json"});
@@ -227,6 +233,104 @@ describe("easyApply backup validation",()=>{
     await expect(importBackup(backup,"merge")).rejects.toThrow("Recovery was incomplete: Resume recovery could not be verified for profile p1");
     expect(resumeStore.items.get("p1")).toEqual(incoming);
     resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects corrupted base64 resume payloads with a clear validation error",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const corrupted={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{profiles:[profile],resumes:{p1:{name:"bad.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,!!!notbase64!!!",updatedAt:"2026-10-09T00:00:00.000Z"}}},metadata:{categories:["profiles","resumes"],schemaVersion:2}};
+    await expect(parseBackup(file(corrupted))).rejects.toThrow("data");
+  });
+
+  it("deduplicates Answer Library questions using questionKey and preserves displaced answers in history",async()=>{
+    const profile=blankProfile();
+    const oldAnswer={id:"old-id",question:"Why do you want this role?",answer:"Existing detailed answer",category:"general",tags:[],roleTypes:[],favorite:false,usageCount:1,createdAt:1,updatedAt:1};
+    const incomingAnswer={id:"new-id",question:"why   do you want   this role",answer:"Imported updated answer",category:"general",tags:[],roleTypes:[],favorite:false,usageCount:0,createdAt:2,updatedAt:2};
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:profile.id,"easyapply.answer-library":[oldAnswer]};
+    vi.stubGlobal("chrome",{storage:{local:{get:async()=>({...storage}),set:async(values:Record<string,unknown>)=>Object.assign(storage,values),remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];}}}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{answerLibrary:[incomingAnswer]},metadata:{categories:["answerLibrary"],schemaVersion:2}} as unknown as Backup;
+    await importBackup(backup,"merge");
+    const saved=storage["easyapply.answer-library"] as Array<{id:string;answer:string;previousAnswers:string[]}>;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe("new-id");
+    expect(saved[0].answer).toBe("Imported updated answer");
+    expect(saved[0].previousAnswers).toContain("Existing detailed answer");
+    vi.unstubAllGlobals();
+  });
+
+  it("restores existing user data when Chrome storage throws a quota error during import",async()=>{
+    const profile={...blankProfile(),id:"p1"};
+    const oldApplication={id:"keep-app",company:"Safe Inc",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const newApplication={id:"huge-app",company:"Too Big Inc",position:"Engineer",url:"",appliedDate:"2026-02-01",status:"Applied",resume:"",notes:"x".repeat(500)};
+    const storage:Record<string,unknown>={profiles:[profile],activeProfileId:"p1",applications:[oldApplication]};
+    let quotaHit=false;
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async()=>({...storage}),
+      set:async(values:Record<string,unknown>)=>{
+        if(!quotaHit && Array.isArray(values.applications) && values.applications.length>1) {
+          quotaHit=true;
+          throw Error("QUOTA_BYTES quota exceeded");
+        }
+        Object.assign(storage,values);
+      },
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[newApplication]},metadata:{categories:["applications"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"merge")).rejects.toThrow("Previous data was restored: QUOTA_BYTES quota exceeded");
+    expect(storage.applications).toEqual([oldApplication]);
+    vi.unstubAllGlobals();
+  });
+
+  it("serializes concurrent backup imports and profile edits in canonical Web Lock order",async()=>{
+    const acquired:string[]=[];
+    const chains=new Map<string,Promise<unknown>>();
+    const activeByCaller=new Set<string>();
+    const fakeLocks={
+      request:async<T>(name:string,cb:()=>Promise<T>):Promise<T>=>{
+        const prev=chains.get(name)??Promise.resolve();
+        let release!:()=>void;
+        const gate=new Promise<void>(resolve=>{release=resolve;});
+        chains.set(name,prev.then(()=>gate));
+        await prev;
+        if(activeByCaller.has(name)) throw Error(`Lock mutual exclusion violated on ${name}`);
+        activeByCaller.add(name);
+        acquired.push(name);
+        try { return await cb(); }
+        finally { activeByCaller.delete(name); release(); }
+      },
+    };
+    const p1={...blankProfile("One"),id:"p1"};
+    const p2={...blankProfile("Two"),id:"p2"};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[],"easyapply.answer-library":[],"custom:p1":[]};
+    vi.stubGlobal("navigator",{locks:fakeLocks});
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        await new Promise(resolve=>setTimeout(resolve,5));
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>{await new Promise(resolve=>setTimeout(resolve,5));Object.assign(storage,values);},
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{profiles:[p2],activeProfileId:"p2"},metadata:{categories:["profiles","activeProfileId"],schemaVersion:2}} as Backup;
+    const importPromise=importBackup(backup,"merge");
+    // Wait one tick so importBackup is actively mid-flight holding locks during async storage I/O.
+    await new Promise(resolve=>setTimeout(resolve,2));
+    const switchPromise=saveActiveProfile("p2");
+    const patchPromise=patchProfileValues(p2,{fullName:"Concurrent Edit"});
+    await Promise.all([importPromise,switchPromise,patchPromise]);
+    expect(acquired.slice(0,6)).toEqual([
+      "easyapply-backup-import",
+      "easyapply-field-memory",
+      "easyapply-applications",
+      "easyapply-answer-library",
+      "easyApply-custom:p1",
+      "easyApply-custom:p2",
+    ]);
+    expect(storage.activeProfileId).toBe("p2");
+    const savedProfiles=storage.profiles as Array<{id:string;values:{fullName:string}}>;
+    expect(savedProfiles.find(p=>p.id==="p2")?.values.fullName).toBe("Concurrent Edit");
     vi.unstubAllGlobals();
   });
 });

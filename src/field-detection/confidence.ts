@@ -18,8 +18,15 @@ export function scoreField(metadata: FieldMetadata, field: string | null) {
   if (!field) return { confidence: 0, evidence: [] as string[] };
   const evidence: string[] = [];
   let score = 0;
+  const cachedMatch = new Map<string, string | null>();
+  const matchesTarget = (raw: string) => {
+    const key = raw.trim();
+    if (!key) return false;
+    if (!cachedMatch.has(key)) cachedMatch.set(key, matchField([key]));
+    return cachedMatch.get(key) === field;
+  };
   const add = (kind: keyof typeof weights, value: string) => {
-    if (!value.trim() || matchField([value]) !== field) return;
+    if (!matchesTarget(value)) return;
     score += weights[kind];
     evidence.push(`${kind === "aria" ? "Accessible label" : kind === "nearby" ? "Nearby label" : kind[0].toUpperCase() + kind.slice(1)}: ${value.trim().slice(0, 100)}`);
   };
