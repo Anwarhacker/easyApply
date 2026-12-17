@@ -6,6 +6,66 @@ function captionText(node: Element): string {
   copy.querySelectorAll("input,textarea,select,option,script,style").forEach((el) => el.remove());
   return copy.textContent ?? "";
 }
+function isFieldNoise(text: string): boolean {
+  return /^\d+\s*\/\s*\d+$/.test(text) || /^(?:this field is required\.?|required\.?|field is required\.?)$/i.test(text);
+}
+function isLeafLabelContainer(node: Element): boolean {
+  if (node.querySelector("input,textarea,select,button,[role='combobox'],[role='listbox'],[role='radio']")) return false;
+  if (node.tagName === "DIV") {
+    if (node.querySelector("div,p,ul,ol,table,label,h1,h2,h3,h4,h5,h6")) return false;
+    if ([...node.children].some((ch) => (ch.textContent?.trim().length ?? 0) > 1)) return false;
+  }
+  return true;
+}
+function radioGroupHeaderLabels(group: Element, root: Document | ShadowRoot): string[] {
+  const optionIds = new Set<string>();
+  const radioLabels = new Set<Element>();
+  for (const radio of group.querySelectorAll("input[type='radio'],[role='radio']")) {
+    const labelledBy = radio.getAttribute("aria-labelledby") ?? "";
+    for (const id of labelledBy.split(/\s+/).filter(Boolean)) optionIds.add(id);
+    if (radio instanceof HTMLInputElement) {
+      for (const lbl of radio.labels ?? []) radioLabels.add(lbl);
+    }
+    const parentLabel = radio.closest("label");
+    if (parentLabel) radioLabels.add(parentLabel);
+  }
+  const headers: string[] = [];
+  for (const node of group.querySelectorAll("legend,label,p,span,div,h1,h2,h3,h4,h5,h6,strong,dt,.lyteFieldLabel,.crux-field-label,.field-label")) {
+    if (node.id && optionIds.has(node.id)) continue;
+    if (radioLabels.has(node) || [...radioLabels].some((lbl) => lbl.contains(node))) continue;
+    if (node.closest("[role='radio']")) continue;
+    if (!isLeafLabelContainer(node)) continue;
+    const target = node.getAttribute("for");
+    if (target && root.getElementById?.(target)?.matches("input[type='radio'],[role='radio']")) continue;
+    const value = node.textContent?.trim() ?? "";
+    if (!value || value.length > 250 || isFieldNoise(value) || headers.includes(value)) continue;
+    if (node.getClientRects().length > 0) {
+      headers.push(value);
+      if (headers.length >= 4) break;
+    }
+  }
+  return headers;
+}
+function findNamedRadioGroupContainer(el: Control, root: Document | ShadowRoot): Element | null {
+  if (!(el instanceof HTMLInputElement) || el.type !== "radio" || !el.name) return null;
+  const totalInGroup = [...root.querySelectorAll<HTMLInputElement>('input[type="radio"]')]
+    .filter((r) => r.name === el.name && r.form === el.form).length;
+  if (totalInGroup < 2) return null;
+  let found: Element | null = null;
+  let node = el.parentElement;
+  for (let depth = 0; node && depth < 4 && !node.matches("form,body"); depth++, node = node.parentElement) {
+    const controls = [...node.querySelectorAll("input,textarea,select,[role='combobox'],[role='listbox'],[role='radio']")]
+      .filter((c) => !(c instanceof HTMLInputElement && c.type === "hidden"));
+    const onlyThisGroup = controls.length > 0 && controls.every((c) =>
+      c instanceof HTMLInputElement && c.type === "radio" && c.name === el.name && c.form === el.form
+    );
+    if (!onlyThisGroup) break;
+    if (controls.length === totalInGroup) {
+      found = node;
+    }
+  }
+  return found;
+}
 export function signals(el: Control): string[] {
   const root = el.getRootNode() as Document | ShadowRoot;
   const backedSelect =
@@ -17,11 +77,17 @@ export function signals(el: Control): string[] {
     ? el.querySelector<HTMLElement>("input[role='combobox'],input[aria-autocomplete],input[type='search'],[role='combobox'],[aria-haspopup='listbox'],input")
     : null;
   const labelOwner = backedSelect ?? el;
-  const radioGroup = el.closest("[role='radiogroup']");
-  const radioGroupLabels = radioGroup ? [
+  const radioGroup = el.closest("[role='radiogroup']") ??
+    ((el instanceof HTMLInputElement && el.type === "radio") || el.getAttribute("role") === "radio"
+      ? el.closest("fieldset") ?? findNamedRadioGroupContainer(el, root)
+      : null);
+  const directRadioGroupLabels = radioGroup ? [
     radioGroup.getAttribute("aria-label") ?? "",
     (radioGroup.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" "),
   ] : [];
+  const radioGroupLabels = radioGroup && !directRadioGroupLabels.some((text) => text.trim())
+    ? [...directRadioGroupLabels, ...radioGroupHeaderLabels(radioGroup, root)]
+    : directRadioGroupLabels;
   const readLabelledBy = (node: Element | null) =>
     (node?.getAttribute("aria-labelledby") ?? "").split(/\s+/).map(id => root.getElementById?.(id)?.textContent ?? "").join(" ");
   const ownLabelChild = !el.matches("input,select,textarea,label") ? el.querySelector(":scope > label") : null;
@@ -44,27 +110,41 @@ export function signals(el: Control): string[] {
   const hasDirectLabel = directLabels.some(text => text.trim());
   // Some sites render a floating label beside the control without label[for].
   // Only inspect a local container with one control, never the whole form.
+  const controlSelector =
+    "input,textarea,select,lyte-dropdown,lyte-select,crm-select,crm-dropdown,crm-multi-select,crux-select,crux-dropdown,crux-select-component,crux-dropdown-component,mat-select,p-dropdown,el-select,v-select,ant-select,lightning-combobox,lightning-base-combobox,[data-zcui*='select'],[data-zcui*='dropdown'],[data-component*='select'],[data-component*='dropdown'],[data-field-type*='select'],[data-field-type*='dropdown'],[role='combobox'],[role='listbox'],[aria-haspopup='listbox']";
   const nearbyLabels: string[] = [];
   let container = el.parentElement;
   for (
     let depth = 0;
-    container && depth < 2;
+    container && depth < 5;
     depth++, container = container.parentElement
   ) {
-    const controls = container.querySelectorAll(
-      "input,textarea,select,lyte-dropdown,lyte-select,crm-select,crm-dropdown,crm-multi-select,crux-select,crux-dropdown,crux-select-component,crux-dropdown-component,mat-select,p-dropdown,el-select,v-select,[data-zcui*='select'],[data-zcui*='dropdown'],[data-component*='select'],[data-component*='dropdown'],[data-field-type*='select'],[data-field-type*='dropdown'],[role='combobox'],[role='listbox'],[aria-haspopup='listbox']"
+    const rawControls = [...container.querySelectorAll(controlSelector)].filter((c) => {
+      if (c instanceof HTMLInputElement && c.type === "hidden") return false;
+      if (c !== el && el.contains(c)) return false;
+      return true;
+    });
+    const ownedListIds = new Set(
+      rawControls
+        .filter((c) => c.getAttribute("role") !== "listbox")
+        .flatMap((c) => `${c.getAttribute("aria-controls") || ""} ${c.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean))
     );
+    const independentControls = rawControls.filter((c) => {
+      if (c.getAttribute("role") === "listbox" && c.id && ownedListIds.has(c.id)) return false;
+      return !rawControls.some((other) => other !== c && other.contains(c));
+    });
     if (
       container.matches("form,body,fieldset") ||
-      controls.length > 1
+      independentControls.length > 1
     )
       break;
-    for (const node of container.querySelectorAll("label,span,p,.lyteFieldLabel,.crux-field-label,.field-label")) {
+    for (const node of container.querySelectorAll("label,span,p,div,h1,h2,h3,h4,h5,h6,strong,dt,.lyteFieldLabel,.crux-field-label,.field-label")) {
+      if (el.contains(node)) continue;
       const target = node.getAttribute("for");
       if (target && target !== el.id) continue;
-      if (node.querySelector("input,textarea,select")) continue;
+      if (!isLeafLabelContainer(node)) continue;
       const value = node.textContent?.trim() ?? "";
-      if (!value || value.length > 100 || nearbyLabels.includes(value)) continue;
+      if (!value || value.length > 250 || isFieldNoise(value) || nearbyLabels.includes(value)) continue;
       if (node.getClientRects().length > 0) {
         nearbyLabels.push(value);
         if (nearbyLabels.length >= 8) break;

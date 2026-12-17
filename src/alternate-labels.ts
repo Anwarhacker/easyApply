@@ -141,6 +141,27 @@ export const alternateLabels: Partial<Record<Field, string[]>> = {
   ],
   workMode: ["preferred work mode", "preferred working arrangement"],
   currentSalary: ["present ctc", "present salary", "current compensation"],
+  currentCompany: [
+    "current organization",
+    "current organisation",
+    "present organization",
+    "present organisation",
+  ],
+  currentFixedCompensation: [
+    "base salary",
+    "current base salary",
+    "annual fixed compensation",
+  ],
+  currentVariableCompensation: [
+    "variable bonus",
+    "annual variable compensation",
+    "current bonus",
+  ],
+  currentEquity: [
+    "current equity",
+    "stock options rsu value",
+    "unvested stock options",
+  ],
   programmingLanguages: ["coding languages", "programming language skills"],
   tools: ["software tools", "developer tools"],
   projectTitle: ["academic project title", "final year project name"],
@@ -191,6 +212,13 @@ export const alternateLabels: Partial<Record<Field, string[]>> = {
   previouslyApplied: [
     "have you previously applied to our company",
     "applied to this company previously",
+  ],
+  previouslyEmployed: [
+    "previously been employed",
+    "ever been employed",
+    "worked here before",
+    "employed here before",
+    "worked at this company before",
   ],
   fullName: [
     "candidate name",

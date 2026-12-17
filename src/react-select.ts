@@ -1,5 +1,7 @@
 import { normalize } from "./matching";
 import { readDropdownState, verifyDropdownSelection } from "./dropdown-state";
+import { isDisclosureField, disclosureAnswerMatches } from "./disclosures";
+import { matchSelectOption } from "./dropdown";
 
 // Scope support to the React Select markup observed on Greenhouse. Unknown
 // comboboxes still require manual selection.
@@ -14,6 +16,7 @@ export function reactSelectValue(el: HTMLInputElement): string {
 
 export interface SelectContext { state?: string; country?: string; valid?: () => boolean }
 export function sameSelectAnswer(actual: string, expected: string, field?: string, context: SelectContext = {}): boolean {
+  if (isDisclosureField(field)) return disclosureAnswerMatches(expected, actual);
   const clean = (s: string) => normalize(s).replace(/\bbangalore\b/g, "bengaluru");
   if (field === "city" && actual.includes(",") && !expected.includes(",")) {
     const parts = actual.split(",").map(clean);
@@ -50,11 +53,21 @@ export async function fillReactSelect(el: HTMLInputElement, value: string, field
       const ids = (el.getAttribute("aria-controls") || "").split(/\s+/).filter(Boolean);
       const options = ids.flatMap(id => [...(document.getElementById(id)?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])])
         .filter(option => option.getClientRects().length && option.getAttribute("aria-disabled") !== "true");
-      const matches = options.filter(option => sameSelectAnswer(option.textContent ?? "", value, field, context));
+      const semanticFields = new Set(["noticePeriod", "availability", "employmentStatus", "workMode", "studyType", "preDegreeType", "totalExperience", "experience", "expectedSalary", "currentSalary", "currentFixedCompensation", "currentVariableCompensation", "currentEquity", "previouslyEmployed", "backlogs", "graduationYear", "tenthYear", "preDegreeYear", "educationStartYear", "degree"]);
+      let matches = options.filter(option => sameSelectAnswer(option.textContent ?? "", value, field, context));
+      if (!matches.length && !isDisclosureField(field) && field && semanticFields.has(field)) {
+        const semanticMatch = matchSelectOption(
+          value,
+          options.map(option => ({ value: option.getAttribute("data-value") || option.textContent?.trim() || "", text: option.textContent?.trim() || "", option })),
+          field,
+        );
+        if (semanticMatch) matches = [semanticMatch.option];
+      }
       if (matches.length > 1) return false;
       if (matches.length === 1) {
         const text = matches[0].textContent?.trim() ?? "";
-        matches[0].click();
+        matches[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true }));
+        if (matches[0].isConnected) matches[0].click();
         for (let attempt = 0; attempt < 8; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 50));
           const selected = el.closest(".select__control")?.querySelector(".select__single-value")?.textContent?.trim();

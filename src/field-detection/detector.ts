@@ -4,7 +4,7 @@ import { scoreField } from "./confidence";
 import type { DetectedField, FieldMetadata } from "./types";
 
 function text(value: string | null | undefined) {
-  return (value ?? "").trim().slice(0, 200);
+  return (value ?? "").trim().slice(0, 250);
 }
 
 export function collectFieldMetadata(element: Control, precomputedSignals?: string[]): FieldMetadata {

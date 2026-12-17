@@ -89,6 +89,10 @@ describe("Notice Period Converter", () => {
     // "60 days" should match "2 Months"
     const match4 = matchNoticeOption("60 days", options);
     expect(match4?.value).toBe("60");
+
+    expect(matchNoticeOption("Immediate", [{ text: "Available immediately", value: "imm" }])?.value).toBe("imm");
+    expect(matchNoticeOption("15 days", [{ text: "<= 15 days", value: "a" }, { text: "> 60 days", value: "b" }])?.value).toBe("a");
+    expect(matchNoticeOption("90 days", [{ text: "31—60 days", value: "a" }, { text: "90+ days", value: "b" }])?.value).toBe("b");
   });
 });
 

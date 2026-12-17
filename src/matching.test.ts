@@ -143,4 +143,17 @@ describe("field matching", () => {
     expect(matchField(["favorite color"])).toBeNull());
   it("matches sensitive identifiers explicitly", () =>
     expect(matchField(["aadhaar number"])).toBe("aadhaar"));
+  it.each([
+    ["Current Company *", "currentCompany"],
+    ["Current Fixed Compensation *", "currentFixedCompensation"],
+    ["Current Variable Compensation *", "currentVariableCompensation"],
+    ["Current Unvested Options/RSU value *", "currentEquity"],
+    ["Expected CTC *", "expectedSalary"],
+    ["Current Notice Period *", "noticePeriod"],
+    ["Gender *", "gender"],
+    ["Current Location *", "currentLocation"],
+    ["Were you previously employed at PhonePe? (as a Full-Time / contract / Intern) *", "previouslyEmployed"],
+  ])("matches PhonePe-style application question %s", (question, expected) => {
+    expect(matchField([question])).toBe(expected);
+  });
 });

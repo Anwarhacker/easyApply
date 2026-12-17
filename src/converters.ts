@@ -251,22 +251,28 @@ export function matchNoticeOption<T extends { text: string; value: string }>(
   const durations: T[] = [], ranges: T[] = [];
   for (const opt of options) {
     const text = opt.text.toLowerCase().trim();
+    if (/^(?:available\s+)?immediate(?:ly|\s+joiner)?$/.test(text)) {
+      if (targetDays === 0) durations.push(opt);
+      continue;
+    }
     const equivalent = text.match(/^(.+?)\s*\((.+?)\)$/);
     const days = equivalent && parseNoticeDays(equivalent[1]) === parseNoticeDays(equivalent[2])
       ? parseNoticeDays(equivalent[1]) : parseNoticeDays(text);
     if (days === targetDays) { durations.push(opt); continue; }
-    const range = text.match(/^(\d+)\s*(?:-|–|to)\s*(\d+)\s*(days?|weeks?|months?)$/);
+    const range = text.match(/^(\d+)\s*(?:-|–|—|to)\s*(\d+)\s*(days?|weeks?|months?)$/);
     if (range) {
       const low = parseNoticeDays(`${range[1]} ${range[3]}`)!;
       const high = parseNoticeDays(`${range[2]} ${range[3]}`)!;
       if (targetDays >= low && targetDays <= high) ranges.push(opt);
       continue;
     }
-    const bound = text.match(/^(less than|under|within|up to|at most|more than|over|at least) (\d+\s*(?:days?|weeks?|months?))$/);
+    const bound = text.match(/^(less than|under|within|up to|at most|more than|over|at least|<=|<|>=|>)\s*(\d+\s*(?:days?|weeks?|months?))$/);
     const suffix = text.match(/^(\d+\s*(?:days?|weeks?|months?)) (or less|or more)$/);
-    const limit = parseNoticeDays(bound?.[2] ?? suffix?.[1] ?? "");
+    const plus = text.match(/^(\d+)\s*\+\s*(days?|weeks?|months?)$/);
+    const limit = parseNoticeDays(bound?.[2] ?? suffix?.[1] ?? (plus ? `${plus[1]} ${plus[2]}` : ""));
     if (limit === null) continue;
-    const op = bound?.[1] ?? suffix?.[2];
+    const rawOp = bound?.[1] ?? suffix?.[2] ?? (plus ? "or more" : undefined);
+    const op = rawOp === "<" ? "less than" : rawOp === "<=" ? "at most" : rawOp === ">" ? "more than" : rawOp === ">=" ? "at least" : rawOp;
     if (op === "less than" || op === "under" ? targetDays < limit
       : op === "more than" || op === "over" ? targetDays > limit
       : op === "at least" || op === "or more" ? targetDays >= limit : targetDays <= limit) ranges.push(opt);
@@ -427,6 +433,9 @@ export function smartConvert(
   if (
     field === "expectedSalary" ||
     field === "currentSalary" ||
+    field === "currentFixedCompensation" ||
+    field === "currentVariableCompensation" ||
+    field === "currentEquity" ||
     hints.some((h) => /\b(salary|ctc|compensation)\b/i.test(normalize(h)))
   ) {
     return convertSalaryForControl(value, el, hints);

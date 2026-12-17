@@ -56,6 +56,16 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
     profile.values.github = "https://github.com/asharao";
     profile.values.portfolio = "https://asharao.example.invalid";
     profile.values.totalExperience = "4";
+    profile.values.currentCompany = "Acme Systems";
+    profile.values.currentFixedCompensation = "1800000";
+    profile.values.currentVariableCompensation = "200000";
+    profile.values.currentEquity = "500000";
+    profile.values.expectedSalary = "2500000";
+    profile.values.noticePeriod = "30 days";
+    profile.values.currentLocation = "Bengaluru, Karnataka";
+    profile.values.previouslyEmployed = "No";
+    profile.values.disclosuresEnabled = "yes";
+    profile.values.voluntaryGender = "Female";
     profile.values.dob = "1999-05-15";
     profile.values.workMode = "Hybrid";
     await settings.evaluate(async (p) => {
@@ -301,6 +311,93 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       fillSucceeded: li.result.filled,
       dropdownAttempted: 1,
       dropdownSucceeded: (await site.locator("#li-code").inputValue()) === "+91" ? 1 : 0,
+      blurPersisted: true,
+      dynamicFieldSupport: true,
+      unsupportedExcluded: [],
+      autoSubmitted: false,
+    });
+
+    // 6. Eightfold / Custom React ATS (div labels, 0/200 counters, validation errors, comboboxes & radios)
+    await site.goto(`${url}=eightfold`);
+    await site.evaluate(() => {
+      document.body.innerHTML = `<form onsubmit="return false">
+        <div class="field-card"><div class="label-row"><div>Current Company <span>*</span></div></div><div class="input-wrap"><div><input id="ef-company" maxlength="200" /></div></div><p>This field is required.</p><span>0/200</span></div>
+        <div class="field-card"><div>Current Fixed Compensation *</div><div class="input-wrap"><input id="ef-fixed" maxlength="200" /></div><p>This field is required.</p><span>0/200</span></div>
+        <div class="field-card"><div>Current Variable Compensation *</div><div class="input-wrap"><input id="ef-variable" maxlength="200" /></div><p>This field is required.</p><span>0/200</span></div>
+        <div class="field-card"><div>Current Unvested Options/RSU value *</div><div class="input-wrap"><input id="ef-rsu" maxlength="200" /></div><span>0/200</span></div>
+        <div class="field-card"><div>Expected CTC *</div><div class="input-wrap"><input id="ef-expected" maxlength="200" /></div><span>0/200</span></div>
+        <div class="field-card">
+          <div>Current Notice Period *</div>
+          <div class="combo-wrap"><input id="ef-notice" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="ef-notice-list" readonly /></div>
+          <div role="listbox" id="ef-notice-list" style="display:none">
+            <div role="option" data-value="immediate">Immediate</div>
+            <div role="option" data-value="1m">1 Month</div>
+            <div role="option" data-value="2m">2 Months</div>
+          </div>
+        </div>
+        <div class="field-card">
+          <div>Gender *</div>
+          <div class="combo-wrap"><input id="ef-gender" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="ef-gender-list" /></div>
+          <p>This field is required.</p>
+          <p>This field is required.</p>
+          <div role="listbox" id="ef-gender-list" style="display:none">
+            <div role="option" data-value="Male">Male</div>
+            <div role="option" data-value="Female">Female</div>
+            <div role="option" data-value="Prefer not to say">Prefer not to say</div>
+          </div>
+        </div>
+        <div class="field-card"><div>Current Location *</div><div class="input-wrap"><input id="ef-location" maxlength="200" /></div><span>0/200</span></div>
+        <div class="field-card" role="radiogroup">
+          <div>Were you previously employed at PhonePe? (as a Full-Time / contract / Intern) *</div>
+          <p>This field is required.</p>
+          <p>This field is required.</p>
+          <div role="radio" id="ef-prev-yes" aria-checked="false" data-value="Yes">Yes</div>
+          <div role="radio" id="ef-prev-no" aria-checked="false" data-value="No">No</div>
+        </div>
+      </form>`;
+      const wireCombo = (inputId: string, listId: string) => {
+        const input = document.getElementById(inputId) as HTMLInputElement;
+        const list = document.getElementById(listId)!;
+        input.addEventListener("click", () => { input.setAttribute("aria-expanded", "true"); list.style.display = "block"; });
+        list.querySelectorAll<HTMLElement>("[role='option']").forEach((opt) => {
+          opt.addEventListener("click", () => {
+            input.value = opt.textContent!;
+            input.setAttribute("data-selected-value", opt.getAttribute("data-value")!);
+            input.setAttribute("aria-expanded", "false");
+            list.style.display = "none";
+          });
+        });
+      };
+      wireCombo("ef-notice", "ef-notice-list");
+      wireCombo("ef-gender", "ef-gender-list");
+      document.querySelectorAll<HTMLElement>("[role='radio']").forEach((radio) => {
+        radio.addEventListener("click", () => {
+          document.querySelectorAll<HTMLElement>("[role='radio']").forEach((peer) => peer.setAttribute("aria-checked", "false"));
+          radio.setAttribute("aria-checked", "true");
+        });
+      });
+    });
+    const ef = await scanAndFill(`${url}=eightfold`);
+    await expect(site.locator("#ef-company")).toHaveValue("Acme Systems");
+    await expect(site.locator("#ef-fixed")).toHaveValue("1800000");
+    await expect(site.locator("#ef-variable")).toHaveValue("200000");
+    await expect(site.locator("#ef-rsu")).toHaveValue("500000");
+    await expect(site.locator("#ef-expected")).toHaveValue("2500000");
+    await expect(site.locator("#ef-notice")).toHaveValue("1 Month");
+    await expect(site.locator("#ef-gender")).toHaveValue("Female");
+    await expect(site.locator("#ef-location")).toHaveValue("Bengaluru, Karnataka");
+    await expect(site.locator("#ef-prev-no")).toHaveAttribute("aria-checked", "true");
+    await expect(site.locator("#ef-prev-yes")).toHaveAttribute("aria-checked", "false");
+    metrics.push({
+      platform: "Eightfold / Custom React ATS (9-field compensation & screening)",
+      detected: ef.preview.matches.length,
+      expectedControls: 10,
+      duplicateRate: 0,
+      recognized: ef.preview.matches.filter((m) => m.field).length,
+      fillAttempted: ef.selectedMatches.length,
+      fillSucceeded: ef.result.filled,
+      dropdownAttempted: 2,
+      dropdownSucceeded: ((await site.locator("#ef-notice").inputValue()) === "1 Month" ? 1 : 0) + ((await site.locator("#ef-gender").inputValue()) === "Female" ? 1 : 0),
       blurPersisted: true,
       dynamicFieldSupport: true,
       unsupportedExcluded: [],

@@ -78,4 +78,16 @@ describe("fresher profiles", () => {
     expect(matchField(["10th CGPA"])).toBeNull();
     expect(matchField(["Relevant years of experience"])).toBeNull();
   });
+  it("migrates older profiles with blank compensation, company, and employment history fields", () => {
+    const old = blankProfile();
+    for (const key of ["currentCompany", "currentFixedCompensation", "currentVariableCompensation", "currentEquity", "previouslyEmployed"] as const) {
+      delete (old.values as Partial<typeof old.values>)[key];
+    }
+    const migrated = profileSchema.parse(migrateProfile(old));
+    expect(migrated.values.currentCompany).toBe("");
+    expect(migrated.values.currentFixedCompensation).toBe("");
+    expect(migrated.values.currentVariableCompensation).toBe("");
+    expect(migrated.values.currentEquity).toBe("");
+    expect(migrated.values.previouslyEmployed).toBe("");
+  });
 });

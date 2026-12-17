@@ -10,7 +10,7 @@ export interface DropdownState {
 
 function visibleDropdownText(node: HTMLElement): string {
   const copy = node.cloneNode(true) as HTMLElement;
-  copy.querySelectorAll("[role='listbox'],lyte-drop-box,lyte-drop-body,.lyteDropdownHidden,[hidden],[aria-hidden='true'],script,style").forEach(child => child.remove());
+  copy.querySelectorAll("[role='listbox'],lyte-drop-box,lyte-drop-body,.lyteDropdownHidden,[hidden],[aria-hidden='true'],script,style,svg,.material-icons,.material-icons-outlined,.material-symbols-outlined,[class*='icon'],[class*='arrow'],[class*='caret'],[class*='indicator'],button[aria-label*='clear' i]").forEach(child => child.remove());
   return copy.textContent?.replace(/\s+/g, " ").trim() ?? "";
 }
 
@@ -29,7 +29,7 @@ export function readDropdownState(element: HTMLElement, trigger: HTMLElement = e
   const select = element.querySelector("select");
   const option = typeof HTMLSelectElement !== "undefined" && select instanceof HTMLSelectElement ? select.selectedOptions[0] : null;
   const display = firstDisplayMatch(element, "[aria-valuetext],[data-selected-value],[data-value],.lyteDropdownSelection,.mat-mdc-select-value,.mat-select-value-text,.mat-select-value,.p-dropdown-label,.ant-select-selection-item,.select2-selection__rendered,.vs__selected,[data-radix-select-value],.select__single-value,[class*='singleValue'],.selected-value,[class*='selectedValue'],.select-value");
-  const input = typeof HTMLInputElement !== "undefined" && element instanceof HTMLInputElement ? element : element.querySelector<HTMLInputElement>("input[role='combobox'],input[aria-autocomplete],input[type='search'],lyte-autocomplete input[type='text']");
+  const input = typeof HTMLInputElement !== "undefined" && element instanceof HTMLInputElement ? element : element.querySelector<HTMLInputElement>("input[role='combobox'],input[aria-autocomplete],input[type='search'],lyte-autocomplete input[type='text'],input[type='text'],input:not([type])");
   const inputValue = input?.value ?? "";
   const componentValue = (element as HTMLElement & { value?: unknown }).value;
   const hiddenValue = element.querySelector<HTMLInputElement>("input[type='hidden']")?.value ?? "";

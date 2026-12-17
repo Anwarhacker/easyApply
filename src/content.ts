@@ -84,12 +84,21 @@ function disclosureControlValue(el: Control, answer: string): string {
     const options = [...el.options].filter(o => !o.disabled && !o.parentElement?.matches("optgroup[disabled]") && disclosureAnswerMatches(answer, o.text));
     return options.length === 1 ? options[0].value : "";
   }
-  if (el instanceof HTMLInputElement && el.type === "radio") {
-    const peers = [...(el.getRootNode() as Document | ShadowRoot).querySelectorAll<HTMLInputElement>('input[type="radio"]')].filter(r => el.name ? r.name === el.name && r.form === el.form : r.closest("fieldset") === el.closest("fieldset"));
-    if (!el.name && !el.closest("fieldset")) return "";
-    if (peers.some(r => r.checked)) return "";
-    const candidates = peers.filter(r => !r.disabled && [...Array.from(r.labels ?? []).map(l => l.textContent ?? ""), r.getAttribute("aria-label") ?? ""].some(text => disclosureAnswerMatches(answer, text)));
-    return candidates.length === 1 && candidates[0] === el ? answer : "";
+  if (isRadioControl(el)) {
+    if (el instanceof HTMLInputElement) {
+      const peers = [...(el.getRootNode() as Document | ShadowRoot).querySelectorAll<HTMLInputElement>('input[type="radio"]')].filter(r => el.name ? r.name === el.name && r.form === el.form : r.closest("fieldset") === el.closest("fieldset"));
+      if (!el.name && !el.closest("fieldset")) return "";
+      if (peers.some(r => r.checked)) return "";
+      const candidates = peers.filter(r => !r.disabled && [...Array.from(r.labels ?? []).map(l => l.textContent ?? ""), r.getAttribute("aria-label") ?? ""].some(text => disclosureAnswerMatches(answer, text)));
+      return candidates.length === 1 && candidates[0] === el ? answer : "";
+    }
+    const choices = radioGroupChoices(el);
+    if (choices.some(choice => choice.element?.getAttribute("aria-checked") === "true")) return "";
+    const candidates = choices.filter(choice => !choice.disabled && disclosureAnswerMatches(answer, choice.text));
+    return candidates.length === 1 && candidates[0].element === el ? answer : "";
+  }
+  if (isDropdownControl(el) && !el.matches("[aria-multiselectable='true']")) {
+    return answer;
   }
   // Unknown/custom controls and multi-select checkboxes need manual review.
   return "";
@@ -351,8 +360,9 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
         unmatchedOption = !!approved && !value;
         if (value) disclosureApprovals.set(id, approved);
       }
-      const incompatible = supportedDatePicker(el) ? null : ((el as HTMLInputElement).readOnly || el.getAttribute("aria-readonly") === "true")
-        ? "Read-only control requires manual selection" : inputCompatibilityError(el, value);
+      const readOnlyDropdown = !!el && isDropdownControl(el) && !(el instanceof HTMLSelectElement) && el.getAttribute("aria-readonly") !== "true";
+      const incompatible = supportedDatePicker(el) ? null : (((el as HTMLInputElement).readOnly && !readOnlyDropdown) || el.getAttribute("aria-readonly") === "true")
+        ? "Read-only control requires manual selection" : isDropdownControl(el) ? null : inputCompatibilityError(el, value);
       const currentVal = controlValue(el);
       const valStr = currentVal.toLowerCase();
       const isBlank = isDropdownControl(el) ? isBlankDropdown(valStr) : !valStr;
@@ -363,7 +373,9 @@ function detect(values: Record<string, string>, answers: Record<string, string> 
       const reason = existingSelection ? "Already filled — existing choice preserved" : incompatible || (unmatchedOption ? "No matching dropdown option" : !isBlank && !["checkbox", "radio"].includes(kind)
         ? "Already filled — existing value preserved" : !field && !rememberedMatches.has(id)
           ? "Needs your answer — no profile field matched" : !value
-            ? "No usable saved value — update this profile field" : legalFields.includes(field ?? "")
+            ? (field === "gender" && !approvedDisclosureValue(field, values)
+              ? "Enable Voluntary Disclosures & select Gender in Settings"
+              : "No usable saved value — update this profile field") : legalFields.includes(field ?? "")
               ? "Review and select this answer yourself" : lowConfidence
                 ? `Low confidence (${detection.confidence}%). Confirm this field before filling.` : undefined);
       const match: Match = {
@@ -508,6 +520,7 @@ async function performFill(
       snapshot.selectOptions = el.innerHTML;
       snapshot.action = el.form?.action ?? "";
     }
+    const readOnlyDropdown = !!el && isDropdownControl(el) && !(el instanceof HTMLSelectElement) && el.getAttribute("aria-readonly") !== "true";
     if (
       !el ||
       !snapshot ||
@@ -523,7 +536,7 @@ async function performFill(
       (el as HTMLInputElement).disabled ||
       el.matches(":disabled,[aria-disabled='true']") ||
       !!el.closest("[hidden],[aria-hidden='true'],[inert]") ||
-      (((el as HTMLInputElement).readOnly || el.getAttribute("aria-readonly") === "true") && !supportedDatePicker(el)) ||
+      ((((el as HTMLInputElement).readOnly && !readOnlyDropdown) || el.getAttribute("aria-readonly") === "true") && !supportedDatePicker(el)) ||
       fieldForControl(el) !== m.field ||
       signals(el).some(forbidden)
     ) {

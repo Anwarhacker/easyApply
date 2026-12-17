@@ -390,3 +390,24 @@ describe("matchSelectOption", () => {
 it("matches calling codes exactly, not longer prefixes", () => {
  expect(matchSelectOption("+1", [{value: "other", text: "Other (+124)"}, {value: "US", text: "United States (+1)"}], "countryCode")?.value).toBe("US");
 });
+
+it("matches currentLocation aliases and descriptive Yes/No options without guessing ambiguous choices", () => {
+  expect(matchSelectOption("Bangalore", [
+    { value: "mum", text: "Mumbai, Maharashtra" },
+    { value: "blr", text: "Bengaluru, Karnataka" },
+  ], "currentLocation")?.value).toBe("blr");
+  expect(matchSelectOption("Bengaluru, Karnataka", [
+    { value: "mum", text: "Mumbai" },
+    { value: "blr", text: "Bengaluru" },
+  ], "currentLocation")?.value).toBe("blr");
+  expect(matchSelectOption("No", [
+    { value: "ft", text: "Yes, Full-Time" },
+    { value: "ct", text: "Yes, Contract" },
+    { value: "no", text: "No, I have never worked here" },
+  ], "previouslyEmployed")?.value).toBe("no");
+  expect(matchSelectOption("Yes", [
+    { value: "ft", text: "Yes, Full-Time" },
+    { value: "ct", text: "Yes, Contract" },
+    { value: "no", text: "No, I have never worked here" },
+  ], "previouslyEmployed")).toBeNull();
+});

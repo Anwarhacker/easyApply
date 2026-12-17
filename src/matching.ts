@@ -203,6 +203,10 @@ export function matchField(
       key = "preferredName";
       break;
     }
+    if (/\b(?:previously|ever|formerly)\s+(?:been\s+)?(?:employed|worked)\b|\b(?:employed|worked)\s+(?:here|at this company)\s+before\b|\bformer\s+employee\b/.test(signal)) {
+      key = "previouslyEmployed";
+      break;
+    }
     const result = matchSignal(signal);
     if (!result.recognized) continue;
     key = result.key;

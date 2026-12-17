@@ -23,6 +23,7 @@ export const fresherGroups = {
   "Joining preferences": [
     "nationality",
     "employmentStatus",
+    "currentCompany",
     "totalExperience",
     "noticePeriod",
     "joiningDate",
@@ -30,6 +31,9 @@ export const fresherGroups = {
     "workShifts",
     "workMode",
     "currentSalary",
+    "currentFixedCompensation",
+    "currentVariableCompensation",
+    "currentEquity",
   ],
   "Projects & certifications": [
     "programmingLanguages",
@@ -47,6 +51,7 @@ export const fresherGroups = {
     "workAuthorization",
     "visaSponsorship",
     "previouslyApplied",
+    "previouslyEmployed",
     "backgroundCheck",
   ],
 } as const;
@@ -70,6 +75,7 @@ export const fresherLabels: Record<FresherField, string> = {
   educationGap: "Education gap (months)",
   nationality: "Nationality",
   employmentStatus: "Fresher / Experienced",
+  currentCompany: "Current company",
   totalExperience: "Total experience (years)",
   noticePeriod: "Notice period",
   joiningDate: "Available joining date",
@@ -77,6 +83,9 @@ export const fresherLabels: Record<FresherField, string> = {
   workShifts: "Willing to work shifts",
   workMode: "Work mode preference",
   currentSalary: "Current salary",
+  currentFixedCompensation: "Current fixed compensation",
+  currentVariableCompensation: "Current variable compensation",
+  currentEquity: "Current unvested options / RSU value",
   programmingLanguages: "Programming languages",
   tools: "Tools",
   projectTitle: "Project title",
@@ -90,6 +99,7 @@ export const fresherLabels: Record<FresherField, string> = {
   workAuthorization: "Authorized to work in India",
   visaSponsorship: "Requires visa sponsorship",
   previouslyApplied: "Previously applied to this company",
+  previouslyEmployed: "Previously employed at this company",
   backgroundCheck: "Willing for background check",
 };
 export const fieldOptions: Partial<Record<FresherField, string[]>> = {
@@ -102,6 +112,7 @@ export const fieldOptions: Partial<Record<FresherField, string[]>> = {
   workAuthorization: ["Yes", "No"],
   visaSponsorship: ["Yes", "No"],
   previouslyApplied: ["Yes", "No"],
+  previouslyEmployed: ["Yes", "No"],
   backgroundCheck: ["Yes", "No"],
 };
 export const legalFields: readonly string[] = [
@@ -239,6 +250,12 @@ export const fresherAliases: Record<FresherField, string[]> = {
     "candidate type",
     "fresher",
   ],
+  currentCompany: [
+    "current company",
+    "present company",
+    "current employer",
+    "present employer",
+  ],
   totalExperience: [
     "total experience",
     "total years of experience",
@@ -283,6 +300,31 @@ export const fresherAliases: Record<FresherField, string[]> = {
     "work model",
   ],
   currentSalary: ["current salary", "current ctc"],
+  currentFixedCompensation: [
+    "current fixed compensation",
+    "fixed compensation",
+    "current fixed ctc",
+    "fixed ctc",
+    "current fixed salary",
+    "fixed salary",
+  ],
+  currentVariableCompensation: [
+    "current variable compensation",
+    "variable compensation",
+    "current variable ctc",
+    "variable ctc",
+    "current variable pay",
+    "variable pay",
+  ],
+  currentEquity: [
+    "current unvested options rsu value",
+    "unvested options rsu value",
+    "unvested rsu value",
+    "current unvested rsu",
+    "unvested options",
+    "unvested equity",
+    "rsu value",
+  ],
   programmingLanguages: ["programming languages"],
   tools: ["tools", "development tools"],
   projectTitle: ["project title", "project name"],
@@ -325,6 +367,11 @@ export const fresherAliases: Record<FresherField, string[]> = {
     "previously applied",
     "applied before",
     "have you applied before",
+  ],
+  previouslyEmployed: [
+    "previously employed",
+    "previously worked",
+    "former employee",
   ],
   backgroundCheck: ["background check", "willing for background check", "background screening"],
 };

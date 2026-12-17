@@ -3,6 +3,7 @@ import { isReactSelect } from "./react-select";
 import { matchNoticeOption } from "./converters";
 import { setNativeSelect } from "./native-select";
 import { readDropdownState, verifyDropdownSelection } from "./dropdown-state";
+import { isDisclosureField, disclosureAnswerMatches } from "./disclosures";
 
 export interface OptionCandidate {
   value: string;
@@ -78,6 +79,16 @@ export const CITY_MAP: Record<string, string[]> = {
   cochin: ["kochi", "cochin"],
   pune: ["pune", "poona"],
   poona: ["pune", "poona"],
+  mysuru: ["mysuru", "mysore"],
+  mysore: ["mysuru", "mysore"],
+  mangaluru: ["mangaluru", "mangalore"],
+  mangalore: ["mangaluru", "mangalore"],
+  thiruvananthapuram: ["thiruvananthapuram", "trivandrum"],
+  trivandrum: ["thiruvananthapuram", "trivandrum"],
+  vadodara: ["vadodara", "baroda"],
+  baroda: ["vadodara", "baroda"],
+  delhi: ["delhi", "new delhi", "delhi ncr"],
+  "new delhi": ["new delhi", "delhi", "delhi ncr"],
 };
 
 export const GENDER_MAP: Record<string, string[]> = {
@@ -219,7 +230,8 @@ export function isBlankDropdown(valStr: string): boolean {
     s.includes("select city") ||
     s.includes("select salutation") ||
     s.includes("select gender") ||
-    s.includes("select country code")
+    s.includes("select country code") ||
+    /^(?:search(?:\.{3})?|type to search(?:\.{3})?|start typing(?:\.{3})?|pick (?:one|an option)|no selection|unselected)$/i.test(s)
   );
 }
 
@@ -416,11 +428,21 @@ export function matchSelectOption<T extends { value: string; text: string }>(
     return matches.length === 1 ? matches[0] : null;
   }
 
-  if (field === "city" || field === "preferredLocation") {
-    const variants = CITY_MAP[normTarget] || [normTarget];
+  if (field === "city" || field === "preferredLocation" || field === "currentLocation") {
+    const cityBase = field === "currentLocation" && normTarget.includes(" ") && targetValue.includes(",")
+      ? normalize(targetValue.split(",")[0])
+      : normTarget;
+    const variants = CITY_MAP[normTarget] || CITY_MAP[cityBase] || [normTarget];
     const matches = searchPool.filter(o => variants.some(variant =>
       normalize(o.value) === variant || ` ${normalize(o.text)} `.includes(` ${variant} `)));
-    return matches.length === 1 ? matches[0] : null;
+    if (matches.length === 1) return matches[0];
+    if (field === "currentLocation" && cityBase !== normTarget) {
+      const baseVariants = CITY_MAP[cityBase] || [cityBase];
+      const baseMatches = searchPool.filter(o => baseVariants.some(variant =>
+        normalize(o.value) === variant || ` ${normalize(o.text)} `.includes(` ${variant} `)));
+      if (baseMatches.length === 1) return baseMatches[0];
+    }
+    return null;
   }
 
   if (field === "mobile" || field === "countryCode" || targetValue.startsWith("+")) {
@@ -449,7 +471,7 @@ export function matchSelectOption<T extends { value: string; text: string }>(
     return matchExperienceOption(targetValue, searchPool);
   }
 
-  if (field === "expectedSalary" || field === "currentSalary") {
+  if (field === "expectedSalary" || field === "currentSalary" || field === "currentFixedCompensation" || field === "currentVariableCompensation" || field === "currentEquity") {
     return matchSalaryOption(targetValue, searchPool);
   }
 
@@ -686,6 +708,7 @@ export function matchSelectOption<T extends { value: string; text: string }>(
 
   if (["yes", "no", "true", "false", "1", "0"].includes(normTarget)) {
     const boolKey = ["yes", "true", "1"].includes(normTarget) ? "yes" : "no";
+    const oppositeKey = boolKey === "yes" ? "no" : "yes";
     const aliases = BOOLEAN_MAP[boolKey];
     const {match,found} = uniqueOption(searchPool,(o) => {
       const v = normalize(o.value);
@@ -693,6 +716,13 @@ export function matchSelectOption<T extends { value: string; text: string }>(
       return aliases.includes(v) || aliases.includes(t);
     });
     if (found) return match;
+    if (searchPool.some(o => new RegExp(`^(?:${oppositeKey})\\b`).test(normalize(o.text)))) {
+      const prefixMatches = searchPool.filter(o => {
+        const t = normalize(o.text);
+        return new RegExp(`^(?:${boolKey})\\b`).test(t) && !new RegExp(`\\b(?:${oppositeKey})\\b`).test(t);
+      });
+      if (prefixMatches.length === 1) return prefixMatches[0];
+    }
   }
 
   // Partial labels are safe only when every target word is present and the
@@ -712,17 +742,25 @@ export function matchSelectOption<T extends { value: string; text: string }>(
 export async function fillCustomDropdown(el: HTMLElement, targetValue: string, field?: string): Promise<boolean> {
   if (!el?.isConnected || !targetValue || el.matches(":disabled,[aria-disabled='true'],[aria-multiselectable='true']")) return false;
   const innerSelect = el.querySelector("select");
+  const strictDisclosure = isDisclosureField(field);
+  const matchDropdownCandidate = <T extends { value: string; text: string }>(candidates: T[]): T | null => {
+    if (strictDisclosure) {
+      const matches = candidates.filter(c => disclosureAnswerMatches(targetValue, c.text));
+      return matches.length === 1 ? matches[0] : null;
+    }
+    return matchSelectOption(targetValue, candidates, field);
+  };
   if (innerSelect instanceof HTMLSelectElement) {
     if (innerSelect.multiple || innerSelect.matches(":disabled")) return false;
     const selected = innerSelect.selectedOptions[0];
     if (selected && selected.value && !isBlankDropdown(selected.text)) return false;
     const opts = [...innerSelect.options].filter(o => !o.disabled && !o.parentElement?.matches("optgroup[disabled]")).map(o => ({ value: o.value, text: o.text, index: o.index }));
-    const matched = matchSelectOption(targetValue, opts, field);
+    const matched = matchDropdownCandidate(opts);
     if (!matched) return false;
     return setNativeSelect(innerSelect, matched.value, matched.index!);
   }
 
-  const selector = "[role='option'],lyte-drop-item,mat-option,.lyteDropdownItem,.ant-select-item-option,.p-dropdown-item,.el-select-dropdown__item,[data-radix-select-item],[data-automation-id='promptOption'],[class*='option']";
+  const selector = "[role='option'],[role='menuitem'],[role='menuitemradio'],lyte-drop-item,mat-option,.lyteDropdownItem,.ant-select-item-option,.p-dropdown-item,.el-select-dropdown__item,[data-radix-select-item],[data-automation-id='promptOption'],[class*='option']";
   const trigger = el.matches("input,button,[role='combobox'],[aria-haspopup='listbox']") ? el :
     el.querySelector<HTMLElement>("input[role='combobox'],input[aria-autocomplete],input[type='search'],[role='combobox'],[aria-haspopup='listbox'],lyte-drop-button,button,[role='button']") ?? el;
   const searchInput = trigger instanceof HTMLInputElement && (trigger.getAttribute("role") === "combobox" || trigger.hasAttribute("aria-autocomplete") || trigger.type === "search") ? trigger :
@@ -734,20 +772,36 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
   const rootNode = el.getRootNode() as Document | ShadowRoot;
   const queryRoots: Array<Document | ShadowRoot> = rootNode !== document ? [rootNode, document] : [document];
   const visible = (item: HTMLElement) => item.isConnected && !!item.getClientRects().length && getComputedStyle(item).visibility !== "hidden" && getComputedStyle(item).display !== "none" && !item.closest("[hidden],[aria-hidden='true'],[aria-disabled='true'],[disabled]");
-  const visibleLists = () => [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>("[role='listbox']")]))].filter(visible);
+  const visibleLists = () => [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>("[role='listbox'],[role='menu']")]))].filter(visible);
   const beforeLists = new Set(visibleLists());
   const beforeOptions = new Set([...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>(selector)]))].filter(visible));
-  const ids = [el, trigger].flatMap(control => `${control.getAttribute("aria-controls") || ""} ${control.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean));
+  const controlIds = () => [el, trigger].flatMap(control => `${control.getAttribute("aria-controls") || ""} ${control.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean));
   if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
-  const typedSearch = Boolean(searchInput && isBlankDropdown(searchInput.value));
+  const canTypeSearch = Boolean(searchInput && !searchInput.readOnly && isBlankDropdown(searchInput.value));
   const priorSearchValue = searchInput?.value ?? "";
-  if (typedSearch && searchInput) {
+  let typedSearch = false;
+  let openRetried = false;
+  const pressPointer = (target: HTMLElement) => {
+    if (typeof PointerEvent !== "undefined") {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true, cancelable: true }));
+    }
+    target.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true }));
+    if (typeof PointerEvent !== "undefined") {
+      target.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, composed: true, cancelable: true }));
+    }
+    target.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, composed: true, cancelable: true }));
+  };
+  const writeSearch = (text: string, inputType: "insertText" | "deleteContentBackward") => {
+    if (!searchInput) return;
+    const prev = searchInput.value;
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (setter) setter.call(searchInput, targetValue);
-    else searchInput.value = targetValue;
-    searchInput.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: targetValue, inputType: "insertText" }));
-  }
+    if (setter) setter.call(searchInput, text);
+    else searchInput.value = text;
+    (searchInput as HTMLInputElement & { _valueTracker?: { setValue(v: string): void } })._valueTracker?.setValue(prev);
+    searchInput.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: text, inputType }));
+  };
   const optionElements = () => {
+    const ids = controlIds();
     const lists = visibleLists();
     const related = lists.filter(list => ids.includes(list.id));
     const appeared = lists.filter(list => !beforeLists.has(list));
@@ -756,32 +810,70 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
       const owned = ids.map(id => rootNode.getElementById?.(id) ?? document.getElementById(id)).filter((item): item is HTMLElement => item instanceof HTMLElement && visible(item));
       roots = owned;
     }
-    const nested = roots.flatMap(root => [...root.querySelectorAll<HTMLElement>(selector)]);
+    const nested = roots.flatMap(root => {
+      const direct = [...root.querySelectorAll<HTMLElement>(selector)];
+      if (direct.length) return direct;
+      return [...root.querySelectorAll<HTMLElement>("li,button,[data-value]")].filter(node => !node.querySelector("li,button,[data-value]"));
+    });
     const loose = [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>(selector)]))].filter(item =>
-      visible(item) && !beforeOptions.has(item) && (item.getAttribute("role") === "option" || !!item.closest("[role='listbox']")));
+      visible(item) && !beforeOptions.has(item) && (["option", "menuitem", "menuitemradio"].includes(item.getAttribute("role") ?? "") || !!item.closest("[role='listbox'],[role='menu']")));
     const local = el.querySelectorAll<HTMLElement>(selector);
-    return [...new Set([...nested, ...loose, ...[...local].filter(visible)])].filter(visible);
+    const combined = [...new Set([...nested, ...loose, ...[...local].filter(visible)])].filter(visible);
+    return combined.filter(item => !combined.some(other => other !== item && other.contains(item)));
   };
+  const toCandidates = (elements: HTMLElement[]) =>
+    elements.map(item => ({ value: item.getAttribute("data-value") || item.getAttribute("value") || item.textContent?.trim() || "", text: item.textContent?.trim() || "", element: item }));
   let items: HTMLElement[] = [];
+  let matched: ReturnType<typeof matchDropdownCandidate<ReturnType<typeof toCandidates>[number]>> = null;
   for (let attempt = 0; attempt < 20; attempt++) {
     if (!el.isConnected || location.href !== url || el.matches(":disabled,[aria-disabled='true']")) return false;
     items = optionElements();
-    if (items.length) break;
+    if (items.length) {
+      matched = matchDropdownCandidate(toCandidates(items));
+      if (matched) break;
+    } else if (!openRetried && attempt >= 2 && trigger.getAttribute("aria-expanded") !== "true") {
+      openRetried = true;
+      trigger.focus?.();
+      pressPointer(trigger);
+      if (trigger instanceof HTMLInputElement || trigger.getAttribute("role") === "combobox") {
+        trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", bubbles: true }));
+      }
+    }
+    if (canTypeSearch && !typedSearch && attempt >= 4) {
+      writeSearch(targetValue, "insertText");
+      typedSearch = true;
+    }
     await new Promise(resolve => setTimeout(resolve, 75));
   }
-  const candidates = items.map(item => ({ value: item.getAttribute("data-value") || item.getAttribute("value") || item.textContent?.trim() || "", text: item.textContent?.trim() || "", element: item }));
-  const matched = matchSelectOption(targetValue, candidates, field);
+  if (!matched && typedSearch && searchInput && searchInput.isConnected && searchInput.value === targetValue) {
+    writeSearch(priorSearchValue, "deleteContentBackward");
+    typedSearch = false;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 60));
+      if (!el.isConnected || location.href !== url) return false;
+      items = optionElements();
+      if (items.length) {
+        matched = matchDropdownCandidate(toCandidates(items));
+        if (matched) break;
+      }
+    }
+  }
   if (!matched) return false;
-  const expected = (actual: string) => normalize(actual) === normalize(matched.text) || normalize(actual) === normalize(matched.value) || !!matchSelectOption(targetValue, [{ value: actual, text: actual }], field);
+  const expected = (actual: string) => strictDisclosure
+    ? disclosureAnswerMatches(targetValue, actual) || normalize(actual) === normalize(matched!.text) || normalize(actual) === normalize(matched!.value)
+    : normalize(actual) === normalize(matched!.text) || normalize(actual) === normalize(matched!.value) || !!matchSelectOption(targetValue, [{ value: actual, text: actual }], field);
   const beforeClickState = readState();
-  matched.element!.click();
+  matched.element!.scrollIntoView?.({ block: "nearest" });
+  pressPointer(matched.element!);
+  if (matched.element!.isConnected) matched.element!.click();
+  const menuClosed = () => !matched!.element!.isConnected || !visible(matched!.element!);
   for (let attempt = 0; attempt < 16; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 60));
     if (!el.isConnected || location.href !== url) return false;
     const after = readState();
     const stateChanged =
       verifyDropdownSelection(beforeClickState, after, [matched.text, matched.value]) ||
-      (typedSearch && after.expanded !== true && verifyDropdownSelection(original, after, [matched.text, matched.value]));
+      (typedSearch && (after.expanded !== true || menuClosed()) && verifyDropdownSelection(original, after, [matched.text, matched.value]));
     const expectedValue = [after.value, after.text, after.selected].some(value => !!value && expected(value));
     if (stateChanged && expectedValue) return true;
   }

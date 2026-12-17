@@ -33,8 +33,34 @@ test("custom dropdowns preserve native indices and select only owned, accepted o
         }, 80);
       });
       const accepted = await fillCustomDropdown(custom, "Bengaluru", "city");
-      return { nativeOK, selected, noMatch, missing, unrelatedClicks, accepted, value: custom.getAttribute("data-value"), errorVisible: (document.querySelector("#error") as HTMLElement).style.display !== "none" };
+
+      // Mousedown-only trigger, dynamic aria-controls, nested .option-label inside .option-row, Material Icon text, and mousedown-only option
+      const mdWrap = document.createElement("div");
+      mdWrap.innerHTML = `<div id="md-trigger" role="combobox" aria-expanded="false" style="border:1px solid;padding:4px"><span class="selected-value">Select Notice Period</span><span class="material-icons">expand_more</span></div>`;
+      document.body.append(mdWrap);
+      const mdTrigger = document.getElementById("md-trigger")!;
+      mdTrigger.addEventListener("mousedown", () => {
+        if (document.getElementById("md-list")) return;
+        const menu = document.createElement("div");
+        menu.id = "md-list";
+        menu.setAttribute("role", "listbox");
+        menu.innerHTML = `<div role="option" class="option-row" data-value="imm"><span class="option-label">Immediate</span></div><div role="option" class="option-row" data-value="1m"><span class="option-label">1 Month</span></div>`;
+        document.body.append(menu);
+        mdTrigger.setAttribute("aria-controls", "md-list");
+        mdTrigger.setAttribute("aria-expanded", "true");
+        menu.querySelectorAll<HTMLElement>("[role='option']").forEach((opt) => {
+          opt.addEventListener("mousedown", () => {
+            mdTrigger.querySelector(".selected-value")!.textContent = opt.textContent!;
+            mdTrigger.setAttribute("data-selected-value", opt.getAttribute("data-value")!);
+            mdTrigger.setAttribute("aria-expanded", "false");
+            menu.remove();
+          });
+        });
+      });
+      const mdAccepted = await fillCustomDropdown(mdTrigger, "30 days", "noticePeriod");
+
+      return { nativeOK, selected, noMatch, missing, unrelatedClicks, accepted, mdAccepted, mdValue: mdTrigger.getAttribute("data-selected-value"), value: custom.getAttribute("data-value"), errorVisible: (document.querySelector("#error") as HTMLElement).style.display !== "none" };
     });
-    expect(result).toEqual({ nativeOK: true, selected: "good", noMatch: false, missing: false, unrelatedClicks: 0, accepted: true, value: "BLR", errorVisible: true });
+    expect(result).toEqual({ nativeOK: true, selected: "good", noMatch: false, missing: false, unrelatedClicks: 0, accepted: true, mdAccepted: true, mdValue: "1m", value: "BLR", errorVisible: true });
   } finally { await browser.close(); }
 });

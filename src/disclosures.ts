@@ -15,7 +15,7 @@ const clean = (s: string) => s.toLowerCase().replace(/[’']/g, "").replace(/[^a
 export function disclosureAnswerMatches(answer: string, text: string): boolean {
   const actual = clean(text);
   if (clean(answer) === actual) return true;
-  if (answer === declineDisclosure) return ["prefer not to say", "prefer not to answer", "decline to answer", "decline to self identify", "i dont wish to answer", "i do not wish to answer", "i do not want to answer", "i dont wish to self identify"].includes(actual);
+  if (answer === declineDisclosure) return ["prefer not to say", "prefer not to answer", "prefer not to disclose", "decline to answer", "decline to state", "decline to self identify", "i dont wish to answer", "i do not wish to answer", "i do not want to answer", "i dont wish to self identify"].includes(actual);
   return false;
 }
 export function approvedDisclosureValue(field: string | null, values: Record<string, string>): string {
