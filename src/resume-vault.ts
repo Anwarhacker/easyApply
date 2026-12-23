@@ -209,7 +209,7 @@ export async function getStoredResume(
     return res.resume ?? null;
   }
 
-  return getStoredResumeDirect(profileId);
+  return withLock("easyapply-resumes", () => getStoredResumeDirect(profileId));
 }
 
 /**

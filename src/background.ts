@@ -131,14 +131,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const legacyQuestions = Object.keys(profile.customFieldAnswers ?? {}).filter(question => questionKey(question) === questionKey(candidate.question));
         const remembered = rememberedAnswer(candidate.question, profile.customFieldAnswers ?? {});
         if (remembered === candidate.answer || (!legacyQuestions.length && existingAnswers[0]?.answer === candidate.answer)) return {candidate:null};
-        const automaticallySaved = await navigator.locks.request("easyapply-field-memory", async () => {
+        const automaticallySaved = await withLock("easyapply-field-memory", async () => {
           const modeKey = `easyapply.learning:${profileId}`;
           if ((await chrome.storage.local.get(modeKey))[modeKey] !== true) return false;
           const current = await readData();
           const target = current.profiles.find(p => p.id === profileId);
           if (!target || current.activeProfileId !== profileId) throw Error("The selected profile changed. Scan again before learning answers.");
+          const latestAnswers = await getAnswerLibrary();
           // A changed answer always requires explicit review, even if auto-learning is enabled.
-          if (existingAnswers.some(answer => questionKey(answer.question) === questionKey(candidate.question)) || Object.keys(target.customFieldAnswers ?? {}).some(label => questionKey(label) === questionKey(candidate.question))) return false;
+          if (latestAnswers.some(answer => questionKey(answer.question) === questionKey(candidate.question)) || Object.keys(target.customFieldAnswers ?? {}).some(label => questionKey(label) === questionKey(candidate.question))) return false;
           await saveAnswer({question:candidate.question,answer:candidate.answer,category:"general",tags:["learned"],roleTypes:[target.title],favorite:false,fieldType:candidate.kind,source:"learned",confidence:0.8,verification:"user-approved"});
           return true;
         });
@@ -155,7 +156,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (message.type === "memory-pending") return { candidate, profileId, title: profile.title };
       if (message.question !== candidate.question || message.answer !== candidate.answer) throw Error("This suggestion changed. Reopen the page to review it.");
       if (message.type === "memory-save") {
-        await navigator.locks.request("easyapply-field-memory", async () => {
+        await withLock("easyapply-field-memory", async () => {
           const current = await readData();
           const target = current.profiles.find(p => p.id === profileId);
           if (!target) throw Error("This profile was deleted.");

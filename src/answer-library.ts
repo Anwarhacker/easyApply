@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { memoryAnswerSchema, questionKey, sensitiveMemoryQuestion } from "./field-memory";
+import { withLock } from "./locks";
 
 export const answerCategorySchema = z.enum(["hr", "technical", "behavioral", "project", "general"]);
 export const answerFieldTypeSchema = z.enum(["unknown", "text", "textarea", "select", "radio", "checkbox", "number", "date", "email", "telephone", "combobox", "custom"]);
@@ -48,7 +49,7 @@ export async function getAnswerLibrary(): Promise<SavedAnswer[]> {
 }
 
 async function updateLibrary(change: (library: SavedAnswer[]) => SavedAnswer[], extraStorageWrites: Record<string, unknown> = {}) {
-  return navigator.locks.request("easyapply-answer-library", async () => {
+  return withLock("easyapply-answer-library", async () => {
     const current = await getAnswerLibrary();
     const next = librarySchema.parse(change(current));
     await chrome.storage.local.set({ ...extraStorageWrites, [storageKey]: next });

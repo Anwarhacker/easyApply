@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withLock } from "./locks";
 
 export const ACCOUNT_VAULT = "account-credentials:v1";
 export const accountsSchema = z.array(z.object({ id: z.string().min(1), email: z.email().max(254), password: z.string().min(1).max(1024) })).max(50).refine(rows => new Set(rows.map(row => row.id)).size === rows.length, "Duplicate account IDs");
@@ -28,7 +29,7 @@ export async function openAccounts(passphrase: string): Promise<{ session: Accou
 }
 export async function saveAccounts(session: AccountSession, accounts: SavedAccount[]): Promise<AccountSession> {
   const valid = accountsSchema.parse(accounts);
-  return navigator.locks.request(ACCOUNT_VAULT, async () => {
+  return withLock(ACCOUNT_VAULT, async () => {
     const saved = (await chrome.storage.local.get(ACCOUNT_VAULT))[ACCOUNT_VAULT];
     if ((saved ? envelopeSchema.parse(saved).revision : null) !== session.revision) throw Error("Accounts changed in another window. Copy any unsaved edits, then lock and unlock to load the latest version.");
     const iv = crypto.getRandomValues(new Uint8Array(12));

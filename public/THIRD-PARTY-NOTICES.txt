@@ -347,7 +347,7 @@ SOFTWARE.
 
 
 
-=== zod 4.6.0 (MIT) ===
+=== zod 4.6.7 (MIT) ===
 
 
 MIT License

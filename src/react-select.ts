@@ -50,9 +50,13 @@ export async function fillReactSelect(el: HTMLInputElement, value: string, field
       await new Promise(resolve => setTimeout(resolve, 60));
       if (!el.isConnected || el.disabled || el.value !== search || document.activeElement !== el || context.valid?.() === false) return false;
       if (el.closest(".select__control")?.querySelector(".select__single-value")) return false;
-      const ids = (el.getAttribute("aria-controls") || "").split(/\s+/).filter(Boolean);
-      const options = ids.flatMap(id => [...(document.getElementById(id)?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])])
-        .filter(option => option.getClientRects().length && option.getAttribute("aria-disabled") !== "true");
+      const root = el.getRootNode() as Document | ShadowRoot;
+      const ids = `${el.getAttribute("aria-controls") || ""} ${el.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean);
+      const options = [...new Set(ids.flatMap(id => [...((root.getElementById?.(id) ?? document.getElementById(id))?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]))]
+        .filter(option =>
+          option.getClientRects().length &&
+          !option.closest("[hidden],[aria-hidden='true'],[aria-disabled='true'],[disabled],[data-disabled]:not([data-disabled='false'])") &&
+          !option.matches(".select__option--is-disabled"));
       const semanticFields = new Set(["noticePeriod", "availability", "employmentStatus", "workMode", "studyType", "preDegreeType", "totalExperience", "experience", "expectedSalary", "currentSalary", "currentFixedCompensation", "currentVariableCompensation", "currentEquity", "previouslyEmployed", "backlogs", "graduationYear", "tenthYear", "preDegreeYear", "educationStartYear", "degree"]);
       let matches = options.filter(option => sameSelectAnswer(option.textContent ?? "", value, field, context));
       if (!matches.length && !isDisclosureField(field) && field && semanticFields.has(field)) {
@@ -67,7 +71,8 @@ export async function fillReactSelect(el: HTMLInputElement, value: string, field
       if (matches.length === 1) {
         const text = matches[0].textContent?.trim() ?? "";
         matches[0].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, composed: true, cancelable: true }));
-        if (matches[0].isConnected) matches[0].click();
+        const alreadySelected = el.closest(".select__control")?.querySelector(".select__single-value")?.textContent?.trim() === text;
+        if (!alreadySelected && matches[0].isConnected && matches[0].getClientRects().length) matches[0].click();
         for (let attempt = 0; attempt < 8; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 50));
           const selected = el.closest(".select__control")?.querySelector(".select__single-value")?.textContent?.trim();

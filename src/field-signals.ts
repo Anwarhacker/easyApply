@@ -119,6 +119,7 @@ export function signals(el: Control): string[] {
     container && depth < 5;
     depth++, container = container.parentElement
   ) {
+    if (container.matches("form,body,fieldset")) break;
     const rawControls = [...container.querySelectorAll(controlSelector)].filter((c) => {
       if (c instanceof HTMLInputElement && c.type === "hidden") return false;
       if (c !== el && el.contains(c)) return false;
@@ -133,11 +134,7 @@ export function signals(el: Control): string[] {
       if (c.getAttribute("role") === "listbox" && c.id && ownedListIds.has(c.id)) return false;
       return !rawControls.some((other) => other !== c && other.contains(c));
     });
-    if (
-      container.matches("form,body,fieldset") ||
-      independentControls.length > 1
-    )
-      break;
+    if (independentControls.length > 1) break;
     for (const node of container.querySelectorAll("label,span,p,div,h1,h2,h3,h4,h5,h6,strong,dt,.lyteFieldLabel,.crux-field-label,.field-label")) {
       if (el.contains(node)) continue;
       const target = node.getAttribute("for");

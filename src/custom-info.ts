@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { withLocks } from "./locks";
 
 export const customEntrySchema = z.object({
   id: z.uuid(),
@@ -45,7 +46,7 @@ export async function changeCustomEntry(
   profileId: string,
   change: { save: CustomEntry } | { remove: string },
 ) {
-  return navigator.locks.request(`easyApply-custom:${profileId}`, async () => {
+  return withLocks(["easyapply-field-memory", `easyApply-custom:${profileId}`], async () => {
     const data = await chrome.storage.local.get("profiles");
     if (
       !Array.isArray(data.profiles) ||

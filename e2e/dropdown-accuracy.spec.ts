@@ -59,8 +59,131 @@ test("custom dropdowns preserve native indices and select only owned, accepted o
       });
       const mdAccepted = await fillCustomDropdown(mdTrigger, "30 days", "noticePeriod");
 
-      return { nativeOK, selected, noMatch, missing, unrelatedClicks, accepted, mdAccepted, mdValue: mdTrigger.getAttribute("data-selected-value"), value: custom.getAttribute("data-value"), errorVisible: (document.querySelector("#error") as HTMLElement).style.display !== "none" };
+      // Mousedown-only option that hides (display:none) rather than unmounting must NOT get a redundant .click()
+      const hideWrap = document.createElement("div");
+      hideWrap.innerHTML = `<div id="hide-trigger" role="combobox" aria-expanded="false" aria-controls="hide-list" style="border:1px solid;padding:4px">Select work mode</div><div id="hide-list" role="listbox" style="display:none"><div role="option" data-value="Hybrid" id="hide-hybrid">Hybrid</div><div role="option" data-value="Remote" id="hide-remote">Remote</div></div>`;
+      document.body.append(hideWrap);
+      const hideTrigger = document.getElementById("hide-trigger")!;
+      const hideList = document.getElementById("hide-list")!;
+      let hideHybridClicks = 0;
+      hideTrigger.addEventListener("click", () => { hideTrigger.setAttribute("aria-expanded", "true"); hideList.style.display = "block"; });
+      document.getElementById("hide-hybrid")!.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        hideTrigger.textContent = "Hybrid";
+        hideTrigger.setAttribute("data-selected-value", "Hybrid");
+        hideTrigger.setAttribute("aria-expanded", "false");
+        hideList.style.display = "none";
+      });
+      document.getElementById("hide-hybrid")!.addEventListener("click", () => { hideHybridClicks++; });
+      const hideAccepted = await fillCustomDropdown(hideTrigger, "Hybrid", "workMode");
+
+      // Ambiguous duplicate enabled options must NEVER be selected
+      const ambWrap = document.createElement("div");
+      ambWrap.innerHTML = `<div id="amb-trigger" role="combobox" aria-expanded="false" aria-controls="amb-list" style="border:1px solid;padding:4px">Select city</div><div id="amb-list" role="listbox" style="display:none"><div role="option" data-value="BLR-1">Bengaluru</div><div role="option" data-value="BLR-2">Bengaluru</div></div>`;
+      document.body.append(ambWrap);
+      const ambTrigger = document.getElementById("amb-trigger")!;
+      const ambList = document.getElementById("amb-list")!;
+      ambTrigger.addEventListener("click", () => { ambTrigger.setAttribute("aria-expanded", "true"); ambList.style.display = "block"; });
+      const ambRejected = await fillCustomDropdown(ambTrigger, "Bengaluru", "city");
+
+      // Framework disabled options (data-disabled, .mat-mdc-option-disabled) must be ignored
+      const disWrap = document.createElement("div");
+      disWrap.innerHTML = `<div id="dis-trigger" role="combobox" aria-expanded="false" aria-controls="dis-list" style="border:1px solid;padding:4px">Select state</div><div id="dis-list" role="listbox" style="display:none"><div role="option" data-disabled="" data-value="KA-bad">Karnataka</div><div role="option" class="mat-mdc-option-disabled" data-value="KA-bad2">Karnataka</div><div role="option" data-value="KA-ok" id="dis-ok">Karnataka</div></div>`;
+      document.body.append(disWrap);
+      const disTrigger = document.getElementById("dis-trigger")!;
+      const disList = document.getElementById("dis-list")!;
+      disTrigger.addEventListener("click", () => { disTrigger.setAttribute("aria-expanded", "true"); disList.style.display = "block"; });
+      document.getElementById("dis-ok")!.addEventListener("click", () => {
+        disTrigger.textContent = "Karnataka";
+        disTrigger.setAttribute("data-selected-value", "KA-ok");
+        disTrigger.setAttribute("aria-expanded", "false");
+        disList.style.display = "none";
+      });
+      const disAccepted = await fillCustomDropdown(disTrigger, "Karnataka", "state");
+
+      // Existing selection must be preserved
+      const preWrap = document.createElement("div");
+      preWrap.innerHTML = `<div id="pre-trigger" role="combobox" data-selected-value="Remote" style="border:1px solid;padding:4px">Remote</div>`;
+      document.body.append(preWrap);
+      const preTrigger = document.getElementById("pre-trigger")!;
+      const prePreserved = await fillCustomDropdown(preTrigger, "Hybrid", "workMode");
+
+      // Virtualized/searchable combobox filters async options and restores input on failure
+      const vWrap = document.createElement("div");
+      vWrap.innerHTML = `<div class="v-select" id="virt-wrap"><input id="virt-input" role="combobox" aria-expanded="false" aria-controls="virt-list" /><div id="virt-list" role="listbox" style="display:none"></div></div>`;
+      document.body.append(vWrap);
+      const virtWrap = document.getElementById("virt-wrap")!;
+      const virtInput = document.getElementById("virt-input") as HTMLInputElement;
+      const virtList = document.getElementById("virt-list")!;
+      const allCities = ["Delhi", "Mumbai", "Chennai", "Kolkata", "Hyderabad"];
+      virtInput.addEventListener("click", () => { virtInput.setAttribute("aria-expanded", "true"); virtList.style.display = "block"; virtList.innerHTML = `<div role="option" data-value="Delhi">Delhi</div>`; });
+      virtInput.addEventListener("input", () => {
+        const q = virtInput.value.toLowerCase();
+        const found = allCities.filter((c) => c.toLowerCase().includes(q));
+        virtList.innerHTML = found.map((c) => `<div role="option" data-value="${c}">${c}</div>`).join("");
+        virtList.querySelectorAll<HTMLElement>("[role='option']").forEach((opt) => {
+          opt.addEventListener("click", () => {
+            virtInput.value = opt.textContent!;
+            virtWrap.setAttribute("data-selected-value", opt.getAttribute("data-value")!);
+            virtInput.setAttribute("aria-expanded", "false");
+            virtList.style.display = "none";
+          });
+        });
+      });
+      const virtMiss = await fillCustomDropdown(virtWrap, "NonexistentCity", "city");
+      const virtRestored = virtInput.value;
+      const virtHit = await fillCustomDropdown(virtWrap, "Hyderabad", "city");
+
+      return {
+        nativeOK,
+        selected,
+        noMatch,
+        missing,
+        unrelatedClicks,
+        accepted,
+        mdAccepted,
+        mdValue: mdTrigger.getAttribute("data-selected-value"),
+        value: custom.getAttribute("data-value"),
+        errorVisible: (document.querySelector("#error") as HTMLElement).style.display !== "none",
+        hideAccepted,
+        hideHybridClicks,
+        hideValue: hideTrigger.getAttribute("data-selected-value"),
+        ambRejected,
+        ambValue: ambTrigger.getAttribute("data-selected-value"),
+        disAccepted,
+        disValue: disTrigger.getAttribute("data-selected-value"),
+        prePreserved,
+        preValue: preTrigger.getAttribute("data-selected-value"),
+        virtMiss,
+        virtRestored,
+        virtHit,
+        virtValue: virtWrap.getAttribute("data-selected-value"),
+      };
     });
-    expect(result).toEqual({ nativeOK: true, selected: "good", noMatch: false, missing: false, unrelatedClicks: 0, accepted: true, mdAccepted: true, mdValue: "1m", value: "BLR", errorVisible: true });
+    expect(result).toEqual({
+      nativeOK: true,
+      selected: "good",
+      noMatch: false,
+      missing: false,
+      unrelatedClicks: 0,
+      accepted: true,
+      mdAccepted: true,
+      mdValue: "1m",
+      value: "BLR",
+      errorVisible: true,
+      hideAccepted: true,
+      hideHybridClicks: 0,
+      hideValue: "Hybrid",
+      ambRejected: false,
+      ambValue: null,
+      disAccepted: true,
+      disValue: "KA-ok",
+      prePreserved: false,
+      preValue: "Remote",
+      virtMiss: false,
+      virtRestored: "",
+      virtHit: true,
+      virtValue: "Hyderabad",
+    });
   } finally { await browser.close(); }
 });

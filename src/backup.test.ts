@@ -3,7 +3,7 @@ import { createBackup, parseBackup, importBackup, previewBackupImport, type Back
 import { savedAnswerSchema } from "./answer-library";
 import { blankProfile } from "./model";
 
-import { saveActiveProfile, patchProfileValues } from "./storage";
+import { saveActiveProfile, patchProfileValues, recordApplication } from "./storage";
 
 const resumeStore = vi.hoisted(() => ({ items:new Map<string, {name:string;size:number;type:string;dataBase64:string;updatedAt:string}>(), failBeforeNames:new Set<string>(), failAfterNames:new Set<string>() }));
 vi.mock("./resume-vault", async (importOriginal) => {
@@ -332,5 +332,116 @@ describe("easyApply backup validation",()=>{
     const savedProfiles=storage.profiles as Array<{id:string;values:{fullName:string}}>;
     expect(savedProfiles.find(p=>p.id==="p2")?.values.fullName).toBe("Concurrent Edit");
     vi.unstubAllGlobals();
+  });
+
+  it("rejects stale expectedPreview when a profile or tracker record changes concurrently after preview",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const appOld={id:"app-1",company:"Original Co",position:"Engineer",url:"https://example.invalid/job/1",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const appIncoming={id:"app-2",company:"Backup Co",position:"Engineer",url:"https://example.invalid/job/2",appliedDate:"2026-02-01",status:"Applied",resume:"",notes:""};
+    const appConcurrent={id:"app-3",company:"Concurrent Co",position:"Designer",url:"https://example.invalid/job/3",appliedDate:"2026-03-01",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[appOld]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[appIncoming]},metadata:{categories:["applications"],schemaVersion:2}} as Backup;
+    const preview=await previewBackupImport(backup,"merge");
+    await recordApplication(appConcurrent);
+    await expect(importBackup(backup,"merge",{expectedPreview:preview})).rejects.toThrow("changed in another window");
+    // Concurrent record is preserved and backup was not silently applied.
+    expect(storage.applications).toEqual([appConcurrent,appOld]);
+    vi.unstubAllGlobals();
+  });
+
+  it("rolls back Chrome storage and earlier resumes when a multi-resume import is interrupted mid-write",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const p2={...blankProfile("Two"),id:"p2"};
+    const prev1={name:"prev1.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,MQ==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const prev2={name:"prev2.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Mg==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const next1={name:"next1.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Mw==",updatedAt:"2026-10-09T00:00:00.000Z"};
+    const next2={name:"new.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,NA==",updatedAt:"2026-10-09T00:00:00.000Z"};
+    const oldApp={id:"app-keep",company:"Keep Co",position:"SWE",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    resumeStore.items.clear(); resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear();
+    resumeStore.items.set("p1",prev1);
+    resumeStore.items.set("p2",prev2);
+    const storage:Record<string,unknown>={profiles:[p1,p2],activeProfileId:"p1",applications:[oldApp]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[],resumes:{p1:next1,p2:next2}},metadata:{categories:["applications","resumes"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Previous data was restored");
+    expect(storage.applications).toEqual([oldApp]);
+    expect(resumeStore.items.get("p1")).toEqual(prev1);
+    expect(resumeStore.items.get("p2")).toEqual(prev2);
+    vi.unstubAllGlobals();
+  });
+
+  it("does not rewrite untouched newer resumes on rollback during merge",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const newerExisting={name:"newer.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,QQ==",updatedAt:"2026-12-01T00:00:00.000Z"};
+    const olderIncoming={name:"older.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Qg==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    resumeStore.items.clear(); resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear();
+    resumeStore.items.set("p1",newerExisting);
+    // If rollback tried to rewrite newerExisting, it would throw and report incomplete recovery.
+    resumeStore.failBeforeNames.add("newer.txt");
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[]};
+    let failed=false;
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>{
+        if(!failed && "applications" in values){failed=true;throw Error("simulated write failure");}
+        Object.assign(storage,values);
+      },
+      remove:async()=>{},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[],resumes:{p1:olderIncoming}},metadata:{categories:["applications","resumes"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"merge")).rejects.toThrow("Previous data was restored");
+    expect(resumeStore.items.get("p1")).toEqual(newerExisting);
+    resumeStore.failBeforeNames.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("serializes concurrent tracker writes alongside backup import without losing data",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const app1={id:"app-1",company:"Alpha",position:"SWE",url:"https://example.invalid/1",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const app2={id:"app-2",company:"Beta",position:"SWE",url:"https://example.invalid/2",appliedDate:"2026-01-02",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[]};
+    vi.stubGlobal("navigator",{});
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        await new Promise(resolve=>setTimeout(resolve,4));
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>{await new Promise(resolve=>setTimeout(resolve,4));Object.assign(storage,values);},
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[app1]},metadata:{categories:["applications"],schemaVersion:2}} as Backup;
+    await Promise.all([importBackup(backup,"merge"),recordApplication(app2)]);
+    const saved=storage.applications as Array<{id:string}>;
+    expect(saved.map(row=>row.id).sort()).toEqual(["app-1","app-2"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects corrupted metadata schemaVersion and unknown profile properties",async()=>{
+    await expect(parseBackup(file({...empty,metadata:{...empty.metadata,schemaVersion:99}}))).rejects.toThrow("schema version");
+    const badProfile={...blankProfile(),unexpected:"injected"};
+    await expect(parseBackup(file({...empty,data:{...empty.data,profiles:[badProfile]}}))).rejects.toThrow("unsupported fields");
   });
 });

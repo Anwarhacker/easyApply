@@ -57,9 +57,10 @@ import { CoverLetterModal } from "./CoverLetterModal";
 import { ResumeVaultCard } from "./ResumeVaultCard";
 import {
   getStoredResume,
-  deleteStoredResume,
+  deleteStoredResumeDirect,
   type StoredResume,
 } from "./resume-vault";
+import { withLock, withLocks } from "./locks";
 function ProfileSection({ title, headingId, children }: { title: string; headingId?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return <section className="card">
@@ -593,7 +594,7 @@ function App() {
                       });
                       return;
                     }
-                    await navigator.locks.request("easyapply-field-memory", async () => {
+                    await withLock("easyapply-field-memory", async () => {
                       const current = await readData();
                       const saved = current.profiles.find(p => p.id === data.id);
                       if (!saved && active === data.id) throw Error("This profile was deleted in another window. Your draft has not been saved.");
@@ -809,10 +810,17 @@ function App() {
                           )
                         )
                           void run(async () => {
-                            await navigator.locks.request("easyapply-field-memory", async () => {
+                            await withLocks([
+                              "easyapply-field-memory",
+                              `easyApply-custom:${active}`,
+                              `easyapply-vault:${active}`,
+                              "easyapply-resumes",
+                            ], async () => {
                               const current = await readData();
+                              if (!current.profiles.some(p => p.id === active))
+                                throw Error("This profile was already deleted in another window.");
                               const next = current.profiles.filter(p => p.id !== active);
-                              await deleteStoredResume(active);
+                              await deleteStoredResumeDirect(active);
                               await chrome.storage.local.remove(["vault:" + active, "custom:" + active, "easyapply.learning:" + active, "easyapply.learned-autofill:" + active]);
                               await saveProfiles(next, current.activeProfileId === active ? "" : current.activeProfileId);
                               setProfiles(next);
@@ -931,7 +939,7 @@ function App() {
                     disabled={!profile || busy}
                     onClick={() =>
                       run(async () => {
-                        await chrome.storage.local.remove("vault:" + active);
+                        await withLock(`easyapply-vault:${active}`, () => chrome.storage.local.remove("vault:" + active));
                         setIdentity({ pan: "", aadhaar: "" });
                         setPass("");
                         setMessage("Encrypted identity deleted.");

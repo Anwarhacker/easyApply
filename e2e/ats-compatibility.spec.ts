@@ -6,8 +6,11 @@ import { blankProfile, type Match } from "../src/model";
 
 interface PlatformMetrics {
   platform: string;
+  evidenceType: "synthetic-fixture";
   detected: number;
   expectedControls: number;
+  duplicateIds: number;
+  duplicateSignatures: number;
   duplicateRate: number;
   recognized: number;
   fillAttempted: number;
@@ -15,9 +18,31 @@ interface PlatformMetrics {
   dropdownAttempted: number;
   dropdownSucceeded: number;
   blurPersisted: boolean;
-  dynamicFieldSupport: boolean;
+  dynamicFieldSupport: boolean | null;
   unsupportedExcluded: string[];
   autoSubmitted: boolean;
+}
+
+function measureDuplicates(matches: Match[]): { duplicateIds: number; duplicateSignatures: number; duplicateRate: number } {
+  const seenIds = new Set<string>();
+  let duplicateIds = 0;
+  const seenSignatures = new Set<string>();
+  let duplicateSignatures = 0;
+  for (const match of matches) {
+    if (seenIds.has(match.id)) duplicateIds++;
+    else seenIds.add(match.id);
+    if (match.kind !== "radio" && match.field) {
+      const sig = `${match.field}::${match.kind}::${match.label.trim().toLowerCase().replace(/\s+/g, " ")}`;
+      if (seenSignatures.has(sig)) duplicateSignatures++;
+      else seenSignatures.add(sig);
+    }
+  }
+  const duplicates = duplicateIds + duplicateSignatures;
+  return {
+    duplicateIds,
+    duplicateSignatures,
+    duplicateRate: matches.length ? duplicates / matches.length : 0,
+  };
 }
 
 test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Shadow DOM, Dynamic) without submitting", async () => {
@@ -135,67 +160,100 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       });
     });
     const lever1 = await scanAndFill(`${url}=lever`);
+    await site.locator("#lv-name").focus();
+    await site.locator("#lv-name").blur();
     await expect(site.locator("#lv-name")).toHaveValue("Asha Rao");
+    await expect(site.locator("#lv-email")).toHaveValue("asha.rao@example.invalid");
     await expect(site.locator("#lv-li")).toHaveValue("https://www.linkedin.com/in/asha-rao");
+    await expect(site.locator("#lv-gh")).toHaveValue("https://github.com/asharao");
     await expect(site.locator("#lv-mode-wrap input")).toHaveValue("Hybrid");
+    const leverFileMatches = lever1.preview.matches.filter((m) => m.kind === "file");
+    const leverFileExcluded = leverFileMatches.length === 1 && leverFileMatches.every((m) => !m.selected);
+    expect(leverFileExcluded).toBe(true);
     await site.locator("#lv-more").click();
     const leverDyn = await scanAndFill(`${url}=lever`);
+    await site.locator("#lv-port").focus();
+    await site.locator("#lv-port").blur();
     await expect(site.locator("#lv-port")).toHaveValue("https://asharao.example.invalid");
+    const leverDupes = measureDuplicates(lever1.preview.matches);
+    const leverBlurOk =
+      (await site.locator("#lv-name").inputValue()) === "Asha Rao" &&
+      (await site.locator("#lv-port").inputValue()) === "https://asharao.example.invalid" &&
+      (await site.locator("#lv-mode-wrap input").inputValue()) === "Hybrid";
     metrics.push({
       platform: "Lever (Vue v-select + Dynamic)",
+      evidenceType: "synthetic-fixture",
       detected: lever1.preview.matches.length,
       expectedControls: 7,
-      duplicateRate: 0,
+      ...leverDupes,
       recognized: lever1.preview.matches.filter((m) => m.field).length,
       fillAttempted: lever1.selectedMatches.length,
       fillSucceeded: lever1.result.filled,
       dropdownAttempted: 1,
       dropdownSucceeded: (await site.locator("#lv-mode-wrap input").inputValue()) === "Hybrid" ? 1 : 0,
-      blurPersisted: (await site.locator("#lv-name").inputValue()) === "Asha Rao",
-      dynamicFieldSupport: leverDyn.result.filled === 1,
-      unsupportedExcluded: ["file"],
+      blurPersisted: leverBlurOk,
+      dynamicFieldSupport: leverDyn.result.filled === 1 && (await site.locator("#lv-port").inputValue()) === "https://asharao.example.invalid",
+      unsupportedExcluded: leverFileExcluded ? ["file (unselected, manual upload only)"] : [],
       autoSubmitted: await site.evaluate(() => (window as unknown as { submitted: boolean }).submitted),
     });
 
     // 2. Ashby (Preferred vs Legal Name + Date + Native Select)
     await site.goto(`${url}=ashby`);
     await site.evaluate(() => {
-      document.body.innerHTML = `<form onsubmit="return false">
+      (window as unknown as { abState: { submitted: boolean; blurred: Record<string, string> } }).abState = { submitted: false, blurred: {} };
+      document.body.innerHTML = `<form onsubmit="window.abState.submitted=true;return false">
         <label>Legal Name<input id="ab-legal" /></label>
         <label>Preferred Name (if applicable)<input id="ab-pref" /></label>
         <label>Date of Birth<input id="ab-dob" type="date" /></label>
         <label>City<select id="ab-city"><option value="">Select</option><option value="BLR">Bengaluru</option><option value="MUM">Mumbai</option></select></label>
       </form>`;
+      for (const id of ["ab-legal", "ab-pref", "ab-dob", "ab-city"]) {
+        const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+        el.addEventListener("blur", () => {
+          (window as unknown as { abState: { blurred: Record<string, string> } }).abState.blurred[id] = el.value;
+        });
+      }
     });
     const ashby = await scanAndFill(`${url}=ashby`);
+    for (const id of ["ab-legal", "ab-pref", "ab-dob", "ab-city"]) {
+      await site.locator(`#${id}`).focus();
+      await site.locator(`#${id}`).blur();
+    }
     await expect(site.locator("#ab-legal")).toHaveValue("Asha Rao");
     await expect(site.locator("#ab-pref")).toHaveValue("Ash");
     await expect(site.locator("#ab-dob")).toHaveValue("1999-05-15");
     await expect(site.locator("#ab-city")).toHaveValue("BLR");
+    const abState = await site.evaluate(() => (window as unknown as { abState: { submitted: boolean; blurred: Record<string, string> } }).abState);
+    const ashbyDupes = measureDuplicates(ashby.preview.matches);
     metrics.push({
       platform: "Ashby (Preferred Name + Date + Native Select)",
+      evidenceType: "synthetic-fixture",
       detected: ashby.preview.matches.length,
       expectedControls: 4,
-      duplicateRate: 0,
+      ...ashbyDupes,
       recognized: ashby.preview.matches.filter((m) => m.field).length,
       fillAttempted: ashby.selectedMatches.length,
       fillSucceeded: ashby.result.filled,
       dropdownAttempted: 1,
       dropdownSucceeded: (await site.locator("#ab-city").inputValue()) === "BLR" ? 1 : 0,
-      blurPersisted: true,
-      dynamicFieldSupport: false,
+      blurPersisted:
+        abState.blurred["ab-legal"] === "Asha Rao" &&
+        abState.blurred["ab-pref"] === "Ash" &&
+        abState.blurred["ab-dob"] === "1999-05-15" &&
+        abState.blurred["ab-city"] === "BLR",
+      dynamicFieldSupport: null,
       unsupportedExcluded: [],
-      autoSubmitted: false,
+      autoSubmitted: abState.submitted,
     });
 
     // 3. Workday (Shadow DOM controls + Next Step monitor)
     await site.goto(`${url}=workday`);
     await site.evaluate(() => {
       document.body.innerHTML = "";
-      (window as unknown as { wdState: { name: string; country: string; blurred: boolean } }).wdState = { name: "", country: "", blurred: false };
+      (window as unknown as { wdState: { name: string; country: string; blurred: boolean; submitted: boolean } }).wdState = { name: "", country: "", blurred: false, submitted: false };
       const host = document.createElement("div");
       const shadow = host.attachShadow({ mode: "open" });
-      shadow.innerHTML = `<form onsubmit="return false">
+      shadow.innerHTML = `<form onsubmit="window.wdState.submitted=true;return false">
         <label for="wd-first">First Name</label><input id="wd-first" />
         <label id="wd-country-lbl">Country</label>
         <div data-automation-id="countryDropdown" role="combobox" aria-labelledby="wd-country-lbl" aria-haspopup="listbox" aria-expanded="false" aria-controls="wd-list" style="border:1px solid;padding:4px">Select One</div>
@@ -220,36 +278,40 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       document.body.append(host);
     });
     const workday = await scanAndFill(`${url}=workday`);
-    const wdState = await site.evaluate(() => (window as unknown as { wdState: { name: string; country: string; blurred: boolean } }).wdState);
-    expect(wdState).toEqual({ name: "Asha", country: "IN", blurred: true });
+    const wdState = await site.evaluate(() => (window as unknown as { wdState: { name: string; country: string; blurred: boolean; submitted: boolean } }).wdState);
+    expect(wdState).toEqual({ name: "Asha", country: "IN", blurred: true, submitted: false });
+    const wdDupes = measureDuplicates(workday.preview.matches);
     metrics.push({
       platform: "Workday (Shadow DOM)",
+      evidenceType: "synthetic-fixture",
       detected: workday.preview.matches.length,
       expectedControls: 2,
-      duplicateRate: 0,
+      ...wdDupes,
       recognized: workday.preview.matches.filter((m) => m.field).length,
       fillAttempted: workday.selectedMatches.length,
       fillSucceeded: workday.result.filled,
       dropdownAttempted: 1,
       dropdownSucceeded: wdState.country === "IN" ? 1 : 0,
-      blurPersisted: wdState.blurred && wdState.name === "Asha",
-      dynamicFieldSupport: true,
+      blurPersisted: wdState.blurred && wdState.name === "Asha" && wdState.country === "IN",
+      dynamicFieldSupport: null,
       unsupportedExcluded: [],
-      autoSubmitted: false,
+      autoSubmitted: wdState.submitted,
     });
 
-    // 4. SmartRecruiters (Angular mat-select + blur persistence + async field)
+    // 4. SmartRecruiters (Angular mat-select + blur persistence)
     await site.goto(`${url}=smartrecruiters`);
     await site.evaluate(() => {
-      (window as unknown as { ngDirty: boolean }).ngDirty = false;
-      document.body.innerHTML = `<form onsubmit="return false">
+      (window as unknown as { srState: { ngDirty: boolean; submitted: boolean; email: string } }).srState = { ngDirty: false, submitted: false, email: "" };
+      document.body.innerHTML = `<form onsubmit="window.srState.submitted=true;return false">
         <label>First name<input id="sr-first" /></label>
         <label>Email<input id="sr-email" type="email" /></label>
         <mat-select id="sr-state" role="combobox" aria-label="State" aria-expanded="false" aria-controls="sr-panel"><span class="mat-select-value-text">Select state</span></mat-select>
         <div role="listbox" id="sr-panel" style="display:none"><mat-option role="option" data-value="KA">Karnataka</mat-option><mat-option role="option" data-value="MH">Maharashtra</mat-option></div>
       </form>`;
       const first = document.getElementById("sr-first")!;
-      first.addEventListener("blur", () => { (window as unknown as { ngDirty: boolean }).ngDirty = true; });
+      first.addEventListener("blur", () => { (window as unknown as { srState: { ngDirty: boolean } }).srState.ngDirty = true; });
+      const email = document.getElementById("sr-email") as HTMLInputElement;
+      email.addEventListener("blur", () => { (window as unknown as { srState: { email: string } }).srState.email = email.value; });
       const mat = document.getElementById("sr-state")!;
       const panel = document.getElementById("sr-panel")!;
       mat.addEventListener("click", () => { mat.setAttribute("aria-expanded", "true"); panel.style.display = "block"; });
@@ -263,27 +325,35 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       });
     });
     const sr = await scanAndFill(`${url}=smartrecruiters`);
+    await site.locator("#sr-email").focus();
+    await site.locator("#sr-email").blur();
     await expect(site.locator("#sr-first")).toHaveValue("Asha");
+    await expect(site.locator("#sr-email")).toHaveValue("asha.rao@example.invalid");
+    await expect(site.locator("#sr-state")).toHaveAttribute("data-selected-value", "KA");
     await expect(site.locator("#sr-state .mat-select-value-text")).toHaveText("Karnataka");
+    const srState = await site.evaluate(() => (window as unknown as { srState: { ngDirty: boolean; submitted: boolean; email: string } }).srState);
+    const srDupes = measureDuplicates(sr.preview.matches);
     metrics.push({
       platform: "SmartRecruiters (Angular mat-select)",
+      evidenceType: "synthetic-fixture",
       detected: sr.preview.matches.length,
       expectedControls: 3,
-      duplicateRate: 0,
+      ...srDupes,
       recognized: sr.preview.matches.filter((m) => m.field).length,
       fillAttempted: sr.selectedMatches.length,
       fillSucceeded: sr.result.filled,
       dropdownAttempted: 1,
-      dropdownSucceeded: (await site.locator("#sr-state .mat-select-value-text").textContent()) === "Karnataka" ? 1 : 0,
-      blurPersisted: await site.evaluate(() => (window as unknown as { ngDirty: boolean }).ngDirty),
-      dynamicFieldSupport: false,
+      dropdownSucceeded: (await site.locator("#sr-state").getAttribute("data-selected-value")) === "KA" ? 1 : 0,
+      blurPersisted: srState.ngDirty && srState.email === "asha.rao@example.invalid" && (await site.locator("#sr-first").inputValue()) === "Asha",
+      dynamicFieldSupport: null,
       unsupportedExcluded: ["cross-origin embedded frames require top-frame / iframe host support"],
-      autoSubmitted: false,
+      autoSubmitted: srState.submitted,
     });
 
     // 5. LinkedIn Easy Apply (Modal multi-control + experience + phone + radio + Next guard)
     await site.goto(`${url}=linkedin`);
     await site.evaluate(() => {
+      (window as unknown as { liState: { blurred: Record<string, string>; nextClicked: boolean } }).liState = { blurred: {}, nextClicked: false };
       document.body.innerHTML = `<div role="dialog" class="artdeco-modal">
         <label>Email address<input id="li-email" /></label>
         <div class="fb-dash-form-element">
@@ -292,35 +362,56 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
         </div>
         <label>How many years of work experience do you have?<input id="li-exp" /></label>
         <fieldset><legend>Work Mode</legend><label><input type="radio" name="li-mode" value="Hybrid" />Hybrid</label><label><input type="radio" name="li-mode" value="Remote" />Remote</label></fieldset>
-        <button type="button">Next</button>
+        <button id="li-next" type="button">Next</button>
       </div>`;
+      for (const id of ["li-email", "li-code", "li-phone", "li-exp"]) {
+        const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement;
+        el.addEventListener("blur", () => {
+          (window as unknown as { liState: { blurred: Record<string, string> } }).liState.blurred[id] = el.value;
+        });
+      }
+      document.getElementById("li-next")!.addEventListener("click", () => {
+        (window as unknown as { liState: { nextClicked: boolean } }).liState.nextClicked = true;
+      });
     });
     const li = await scanAndFill(`${url}=linkedin`);
+    for (const id of ["li-email", "li-code", "li-phone", "li-exp"]) {
+      await site.locator(`#${id}`).focus();
+      await site.locator(`#${id}`).blur();
+    }
     await expect(site.locator("#li-email")).toHaveValue("asha.rao@example.invalid");
     await expect(site.locator("#li-code")).toHaveValue("+91");
     await expect(site.locator("#li-phone")).toHaveValue("9876543210");
     await expect(site.locator("#li-exp")).toHaveValue("4");
     await expect(site.locator('input[name="li-mode"][value="Hybrid"]')).toBeChecked();
+    const liState = await site.evaluate(() => (window as unknown as { liState: { blurred: Record<string, string>; nextClicked: boolean } }).liState);
+    const liDupes = measureDuplicates(li.preview.matches);
     metrics.push({
       platform: "LinkedIn Easy Apply (Modal Fixture)",
+      evidenceType: "synthetic-fixture",
       detected: li.preview.matches.length,
       expectedControls: 6,
-      duplicateRate: 0,
+      ...liDupes,
       recognized: li.preview.matches.filter((m) => m.field).length,
       fillAttempted: li.selectedMatches.length,
       fillSucceeded: li.result.filled,
       dropdownAttempted: 1,
       dropdownSucceeded: (await site.locator("#li-code").inputValue()) === "+91" ? 1 : 0,
-      blurPersisted: true,
-      dynamicFieldSupport: true,
+      blurPersisted:
+        liState.blurred["li-email"] === "asha.rao@example.invalid" &&
+        liState.blurred["li-code"] === "+91" &&
+        liState.blurred["li-phone"] === "9876543210" &&
+        liState.blurred["li-exp"] === "4",
+      dynamicFieldSupport: null,
       unsupportedExcluded: [],
-      autoSubmitted: false,
+      autoSubmitted: liState.nextClicked,
     });
 
     // 6. Eightfold / Custom React ATS (div labels, 0/200 counters, validation errors, comboboxes & radios)
     await site.goto(`${url}=eightfold`);
     await site.evaluate(() => {
-      document.body.innerHTML = `<form onsubmit="return false">
+      (window as unknown as { efState: { submitted: boolean; blurred: Record<string, string> } }).efState = { submitted: false, blurred: {} };
+      document.body.innerHTML = `<form onsubmit="window.efState.submitted=true;return false">
         <div class="field-card"><div class="label-row"><div>Current Company <span>*</span></div></div><div class="input-wrap"><div><input id="ef-company" maxlength="200" /></div></div><p>This field is required.</p><span>0/200</span></div>
         <div class="field-card"><div>Current Fixed Compensation *</div><div class="input-wrap"><input id="ef-fixed" maxlength="200" /></div><p>This field is required.</p><span>0/200</span></div>
         <div class="field-card"><div>Current Variable Compensation *</div><div class="input-wrap"><input id="ef-variable" maxlength="200" /></div><p>This field is required.</p><span>0/200</span></div>
@@ -355,6 +446,12 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
           <div role="radio" id="ef-prev-no" aria-checked="false" data-value="No">No</div>
         </div>
       </form>`;
+      for (const id of ["ef-company", "ef-fixed", "ef-variable", "ef-rsu", "ef-expected", "ef-location"]) {
+        const el = document.getElementById(id) as HTMLInputElement;
+        el.addEventListener("blur", () => {
+          (window as unknown as { efState: { blurred: Record<string, string> } }).efState.blurred[id] = el.value;
+        });
+      }
       const wireCombo = (inputId: string, listId: string) => {
         const input = document.getElementById(inputId) as HTMLInputElement;
         const list = document.getElementById(listId)!;
@@ -378,41 +475,73 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       });
     });
     const ef = await scanAndFill(`${url}=eightfold`);
+    for (const id of ["ef-company", "ef-fixed", "ef-variable", "ef-rsu", "ef-expected", "ef-location"]) {
+      await site.locator(`#${id}`).focus();
+      await site.locator(`#${id}`).blur();
+    }
     await expect(site.locator("#ef-company")).toHaveValue("Acme Systems");
     await expect(site.locator("#ef-fixed")).toHaveValue("1800000");
     await expect(site.locator("#ef-variable")).toHaveValue("200000");
     await expect(site.locator("#ef-rsu")).toHaveValue("500000");
     await expect(site.locator("#ef-expected")).toHaveValue("2500000");
     await expect(site.locator("#ef-notice")).toHaveValue("1 Month");
+    await expect(site.locator("#ef-notice")).toHaveAttribute("data-selected-value", "1m");
     await expect(site.locator("#ef-gender")).toHaveValue("Female");
+    await expect(site.locator("#ef-gender")).toHaveAttribute("data-selected-value", "Female");
     await expect(site.locator("#ef-location")).toHaveValue("Bengaluru, Karnataka");
     await expect(site.locator("#ef-prev-no")).toHaveAttribute("aria-checked", "true");
     await expect(site.locator("#ef-prev-yes")).toHaveAttribute("aria-checked", "false");
+    const efState = await site.evaluate(() => (window as unknown as { efState: { submitted: boolean; blurred: Record<string, string> } }).efState);
+    const efDupes = measureDuplicates(ef.preview.matches);
     metrics.push({
       platform: "Eightfold / Custom React ATS (9-field compensation & screening)",
+      evidenceType: "synthetic-fixture",
       detected: ef.preview.matches.length,
       expectedControls: 10,
-      duplicateRate: 0,
+      ...efDupes,
       recognized: ef.preview.matches.filter((m) => m.field).length,
       fillAttempted: ef.selectedMatches.length,
       fillSucceeded: ef.result.filled,
       dropdownAttempted: 2,
-      dropdownSucceeded: ((await site.locator("#ef-notice").inputValue()) === "1 Month" ? 1 : 0) + ((await site.locator("#ef-gender").inputValue()) === "Female" ? 1 : 0),
-      blurPersisted: true,
-      dynamicFieldSupport: true,
+      dropdownSucceeded:
+        ((await site.locator("#ef-notice").getAttribute("data-selected-value")) === "1m" ? 1 : 0) +
+        ((await site.locator("#ef-gender").getAttribute("data-selected-value")) === "Female" ? 1 : 0),
+      blurPersisted:
+        efState.blurred["ef-company"] === "Acme Systems" &&
+        efState.blurred["ef-fixed"] === "1800000" &&
+        efState.blurred["ef-variable"] === "200000" &&
+        efState.blurred["ef-rsu"] === "500000" &&
+        efState.blurred["ef-expected"] === "2500000" &&
+        efState.blurred["ef-location"] === "Bengaluru, Karnataka",
+      dynamicFieldSupport: null,
       unsupportedExcluded: [],
-      autoSubmitted: false,
+      autoSubmitted: efState.submitted,
     });
 
-    // Save deterministic fixture compatibility metrics for report generation
+    // Save deterministic synthetic fixture metrics separately from live ATS scans
     await mkdir(path.resolve("test-results/compatibility"), { recursive: true });
-    await writeFile(path.resolve("test-results/compatibility/fixtures.json"), JSON.stringify(metrics, null, 2));
+    await writeFile(
+      path.resolve("test-results/compatibility/fixtures.json"),
+      JSON.stringify(
+        {
+          evidenceType: "synthetic-fixture",
+          note: "Local Chromium synthetic fixtures only; does not prove live employer ATS compatibility or backend acceptance.",
+          generatedAt: new Date().toISOString(),
+          platforms: metrics,
+        },
+        null,
+        2,
+      ),
+    );
     for (const row of metrics) {
-      expect(row.duplicateRate).toBe(0);
-      expect(row.fillSucceeded).toBe(row.fillAttempted);
-      expect(row.dropdownSucceeded).toBe(row.dropdownAttempted);
-      expect(row.blurPersisted).toBe(true);
-      expect(row.autoSubmitted).toBe(false);
+      expect(row.detected, `${row.platform}: detected vs expectedControls`).toBe(row.expectedControls);
+      expect(row.duplicateIds, `${row.platform}: duplicate IDs`).toBe(0);
+      expect(row.duplicateSignatures, `${row.platform}: duplicate signatures`).toBe(0);
+      expect(row.duplicateRate, `${row.platform}: duplicate rate`).toBe(0);
+      expect(row.fillSucceeded, `${row.platform}: fill succeeded`).toBe(row.fillAttempted);
+      expect(row.dropdownSucceeded, `${row.platform}: dropdown succeeded`).toBe(row.dropdownAttempted);
+      expect(row.blurPersisted, `${row.platform}: blur persistence`).toBe(true);
+      expect(row.autoSubmitted, `${row.platform}: no auto-submit`).toBe(false);
     }
   } finally {
     await context.close();

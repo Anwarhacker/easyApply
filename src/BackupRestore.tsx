@@ -116,7 +116,7 @@ export function BackupRestore() {
     if (!window.confirm(warning)) { setBusy(false); return; }
     setMessage("");
     try {
-      const changed = await importBackup(backup, mode);
+      const changed = await importBackup(backup, mode, { expectedPreview: currentPreview });
       const totals=Object.values(changed).reduce((sum,count)=>({add:sum.add+count.add,update:sum.update+count.update,retain:sum.retain+count.retain,remove:sum.remove+count.remove}),{add:0,update:0,retain:0,remove:0});
       setMessage(
         `Import complete: ${totals.add} added, ${totals.update} updated, ${totals.retain} retained, ${totals.remove} removed (${scope}).`,

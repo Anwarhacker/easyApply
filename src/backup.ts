@@ -81,34 +81,48 @@ function validateData(input: unknown): Payload {
 }
 
 export async function createBackup(selected: Category[] = [...categories]): Promise<Backup> {
-  const raw = await chrome.storage.local.get(["profiles", "applications", "activeProfileId", "easyapply.answer-library"]);
-  const all: Payload = {};
-  if (selected.includes("profiles")) all.profiles = profileList.parse((Array.isArray(raw.profiles) ? raw.profiles : []).map(migrateProfile));
-  if (selected.includes("applications")) all.applications = appList.parse(raw.applications ?? []);
-  if (selected.includes("activeProfileId")) all.activeProfileId = z.string().max(100).parse(raw.activeProfileId ?? "");
-  if (selected.includes("answerLibrary")) all.answerLibrary = answerList.parse(raw["easyapply.answer-library"] ?? []);
-  if (selected.includes("customEntries") || selected.includes("learningPreferences")) {
+  const headLocks: string[] = [];
+  if (selected.includes("profiles") || selected.includes("activeProfileId") || selected.includes("customEntries") || selected.includes("learningPreferences") || selected.includes("resumes")) {
+    headLocks.push("easyapply-field-memory");
+  }
+  if (selected.includes("applications")) headLocks.push("easyapply-applications");
+  if (selected.includes("answerLibrary")) headLocks.push("easyapply-answer-library");
+  return withLocks(headLocks, async () => {
+    const raw = await chrome.storage.local.get(["profiles", "applications", "activeProfileId", "easyapply.answer-library"]);
     const ids = Array.isArray(raw.profiles) ? raw.profiles.map((p: {id:string})=>p.id) : [];
-    const keys = ids.flatMap((id:string)=>[...(selected.includes("customEntries")?[`custom:${id}`]:[]),...(selected.includes("learningPreferences")?[`easyapply.learning:${id}`,`easyapply.learned-autofill:${id}`]:[])]);
-    const extra = keys.length ? await chrome.storage.local.get(keys) : {};
-    if (selected.includes("customEntries")) all.customEntries = customList.parse(Object.fromEntries(ids.map((id:string)=>[id,extra[`custom:${id}`] ?? []])));
-    if (selected.includes("learningPreferences")) all.learningPreferences = Object.fromEntries(ids.flatMap((id:string)=>{
-      const preference: {autoLearn?:boolean;preselectVerified?:boolean} = {};
-      if (extra[`easyapply.learning:${id}`] !== undefined) preference.autoLearn = z.boolean().parse(extra[`easyapply.learning:${id}`]);
-      if (extra[`easyapply.learned-autofill:${id}`] !== undefined) preference.preselectVerified = z.boolean().parse(extra[`easyapply.learned-autofill:${id}`]);
-      return Object.keys(preference).length ? [[id,preference]] : [];
-    }));
-  }
-  if (selected.includes("resumes")) {
-    const resumes: Record<string, StoredResume> = {};
-    for (const profile of (Array.isArray(raw.profiles) ? raw.profiles : []) as Profile[]) {
-      const resume = await getStoredResumeDirect(profile.id);
-      if (resume) resumes[profile.id] = resume;
-    }
-    all.resumes = resumes;
-  }
-  const data = validateData(all);
-  return { app:"easyApply", formatVersion, exportedAt:new Date().toISOString(), data, metadata:{categories:selected, schemaVersion:formatVersion} };
+    const tailLocks: string[] = [
+      ...(selected.includes("customEntries") ? [...new Set(ids)].sort().map(id => `easyApply-custom:${id}`) : []),
+      ...(selected.includes("resumes") ? ["easyapply-resumes"] : []),
+    ];
+    return withLocks(tailLocks, async () => {
+      const all: Payload = {};
+      if (selected.includes("profiles")) all.profiles = profileList.parse((Array.isArray(raw.profiles) ? raw.profiles : []).map(migrateProfile));
+      if (selected.includes("applications")) all.applications = appList.parse(raw.applications ?? []);
+      if (selected.includes("activeProfileId")) all.activeProfileId = z.string().max(100).parse(raw.activeProfileId ?? "");
+      if (selected.includes("answerLibrary")) all.answerLibrary = answerList.parse(raw["easyapply.answer-library"] ?? []);
+      if (selected.includes("customEntries") || selected.includes("learningPreferences")) {
+        const keys = ids.flatMap((id:string)=>[...(selected.includes("customEntries")?[`custom:${id}`]:[]),...(selected.includes("learningPreferences")?[`easyapply.learning:${id}`,`easyapply.learned-autofill:${id}`]:[])]);
+        const extra = keys.length ? await chrome.storage.local.get(keys) : {};
+        if (selected.includes("customEntries")) all.customEntries = customList.parse(Object.fromEntries(ids.map((id:string)=>[id,extra[`custom:${id}`] ?? []])));
+        if (selected.includes("learningPreferences")) all.learningPreferences = Object.fromEntries(ids.flatMap((id:string)=>{
+          const preference: {autoLearn?:boolean;preselectVerified?:boolean} = {};
+          if (extra[`easyapply.learning:${id}`] !== undefined) preference.autoLearn = z.boolean().parse(extra[`easyapply.learning:${id}`]);
+          if (extra[`easyapply.learned-autofill:${id}`] !== undefined) preference.preselectVerified = z.boolean().parse(extra[`easyapply.learned-autofill:${id}`]);
+          return Object.keys(preference).length ? [[id,preference]] : [];
+        }));
+      }
+      if (selected.includes("resumes")) {
+        const resumes: Record<string, StoredResume> = {};
+        for (const profile of (Array.isArray(raw.profiles) ? raw.profiles : []) as Profile[]) {
+          const resume = await getStoredResumeDirect(profile.id);
+          if (resume) resumes[profile.id] = resume;
+        }
+        all.resumes = resumes;
+      }
+      const data = validateData(all);
+      return { app:"easyApply", formatVersion, exportedAt:new Date().toISOString(), data, metadata:{categories:selected, schemaVersion:formatVersion} };
+    });
+  });
 }
 
 export async function parseBackup(file: File): Promise<Backup> {
@@ -292,14 +306,15 @@ async function planImport(backup:Backup, mode:"merge"|"replace"):Promise<ImportP
   if(data.resumes) preview.resumes=summarize(Object.entries(oldResumes).map(([profileId,value])=>({profileId,value})),Object.entries(nextResumes).map(([profileId,value])=>({profileId,value})),row=>row.profileId);
   if(data.activeProfileId!==undefined) preview.activeProfileId=summarize(currentActive?[{id:"active",value:currentActive}]:[],activeProfileId?[{id:"active",value:activeProfileId}]:[],row=>row.id);
   const touchedKeys=[...new Set([...Object.keys(writes),...removeKeys])];
-  return {writes,removeKeys,touchedKeys,priorStorage:Object.fromEntries(touchedKeys.map(key=>[key,current[key]])),priorResumes:Object.fromEntries([...new Set([...Object.keys(incomingResumes),...removeResumeIds])].map(id=>[id,oldResumes[id]??null])),resumeWrites,removeResumeIds,preview};
+  const touchedResumeIds=[...new Set([...Object.keys(resumeWrites),...removeResumeIds])];
+  return {writes,removeKeys,touchedKeys,priorStorage:Object.fromEntries(touchedKeys.map(key=>[key,current[key]])),priorResumes:Object.fromEntries(touchedResumeIds.map(id=>[id,oldResumes[id]??null])),resumeWrites,removeResumeIds,preview};
 }
 
 export async function previewBackupImport(backup:Backup,mode:"merge"|"replace"):Promise<ImportPreview> {
   return (await planImport(backup,mode)).preview;
 }
 
-export async function importBackup(backup: Backup, mode:"merge"|"replace"): Promise<ImportPreview> {
+export async function importBackup(backup: Backup, mode:"merge"|"replace", options?: { expectedPreview?: ImportPreview }): Promise<ImportPreview> {
   const validated = validateBackupEnvelope(backup);
   return withLocks([
     "easyapply-backup-import",
@@ -316,6 +331,9 @@ export async function importBackup(backup: Backup, mode:"merge"|"replace"): Prom
     const tailLocks = [...[...customIds].sort().map(id => `easyApply-custom:${id}`), "easyapply-resumes"];
     return withLocks(tailLocks, async () => {
       const plan=await planImport(validated,mode);
+      if (options?.expectedPreview && stableStringify(plan.preview) !== stableStringify(options.expectedPreview)) {
+        throw Error("Saved data changed in another window after the import preview was calculated. Review the updated preview before importing.");
+      }
       try {
     if(Object.keys(plan.writes).length) await chrome.storage.local.set(plan.writes);
     if(plan.removeKeys.length) await chrome.storage.local.remove(plan.removeKeys);

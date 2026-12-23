@@ -1,6 +1,7 @@
 import { accountsSchema, type SavedAccount } from "./account-vault";
 import { z } from "zod";
 import { prepareAccounts } from "./account-drafts";
+import { withLock } from "./locks";
 
 const STORE = "saved-accounts:v2";
 const bytes = z.array(z.number().int().min(0).max(255));
@@ -30,7 +31,7 @@ async function deviceKey(create = false): Promise<CryptoKey> {
   } finally { db.close(); }
 }
 export async function loadSavedAccounts(): Promise<{ accounts: SavedAccount[]; revision: string | null }> {
-  return navigator.locks.request(STORE, async () => {
+  return withLock(STORE, async () => {
     const stored = (await chrome.storage.local.get(STORE))[STORE];
     const saved = stored === undefined ? undefined : recordSchema.parse(stored);
     if (!saved) return { accounts: [], revision: null };
@@ -40,7 +41,7 @@ export async function loadSavedAccounts(): Promise<{ accounts: SavedAccount[]; r
 }
 export async function storeSavedAccounts(accounts: SavedAccount[], baseline: string | null): Promise<string> {
   const valid = prepareAccounts(accounts);
-  return navigator.locks.request(STORE, async () => {
+  return withLock(STORE, async () => {
     const stored = (await chrome.storage.local.get(STORE))[STORE];
     const saved = stored === undefined ? undefined : recordSchema.parse(stored);
     if ((saved?.revision ?? null) !== baseline) throw Error("Accounts changed in another window. Reopen this window before editing again.");

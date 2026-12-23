@@ -771,7 +771,15 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
   const url = location.href;
   const rootNode = el.getRootNode() as Document | ShadowRoot;
   const queryRoots: Array<Document | ShadowRoot> = rootNode !== document ? [rootNode, document] : [document];
-  const visible = (item: HTMLElement) => item.isConnected && !!item.getClientRects().length && getComputedStyle(item).visibility !== "hidden" && getComputedStyle(item).display !== "none" && !item.closest("[hidden],[aria-hidden='true'],[aria-disabled='true'],[disabled]");
+  const DISABLED_OPTION_SELECTOR = "[hidden],[aria-hidden='true'],[aria-disabled='true'],[disabled],[data-disabled]:not([data-disabled='false'])";
+  const DISABLED_OPTION_CLASS = ".mat-option-disabled,.mat-mdc-option-disabled,.ant-select-item-option-disabled,.el-select-dropdown__item.is-disabled,.vs__dropdown-option--disabled,.select__option--is-disabled";
+  const visible = (item: HTMLElement) =>
+    item.isConnected &&
+    !!item.getClientRects().length &&
+    getComputedStyle(item).visibility !== "hidden" &&
+    getComputedStyle(item).display !== "none" &&
+    !item.closest(DISABLED_OPTION_SELECTOR) &&
+    !item.matches(DISABLED_OPTION_CLASS);
   const visibleLists = () => [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>("[role='listbox'],[role='menu']")]))].filter(visible);
   const beforeLists = new Set(visibleLists());
   const beforeOptions = new Set([...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>(selector)]))].filter(visible));
@@ -815,6 +823,10 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
       if (direct.length) return direct;
       return [...root.querySelectorAll<HTMLElement>("li,button,[data-value]")].filter(node => !node.querySelector("li,button,[data-value]"));
     });
+    if (related.length && nested.length) {
+      const ownedVisible = [...new Set(nested)].filter(visible);
+      return ownedVisible.filter(item => !ownedVisible.some(other => other !== item && other.contains(item)));
+    }
     const loose = [...new Set(queryRoots.flatMap(r => [...r.querySelectorAll<HTMLElement>(selector)]))].filter(item =>
       visible(item) && !beforeOptions.has(item) && (["option", "menuitem", "menuitemradio"].includes(item.getAttribute("role") ?? "") || !!item.closest("[role='listbox'],[role='menu']")));
     const local = el.querySelectorAll<HTMLElement>(selector);
@@ -865,7 +877,13 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
   const beforeClickState = readState();
   matched.element!.scrollIntoView?.({ block: "nearest" });
   pressPointer(matched.element!);
-  if (matched.element!.isConnected) matched.element!.click();
+  const afterPointerState = readState();
+  const pointerSelected =
+    verifyDropdownSelection(beforeClickState, afterPointerState, [matched.text, matched.value]) &&
+    [afterPointerState.value, afterPointerState.text, afterPointerState.selected].some(value => !!value && expected(value));
+  if (!pointerSelected && matched.element!.isConnected && visible(matched.element!)) {
+    matched.element!.click();
+  }
   const menuClosed = () => !matched!.element!.isConnected || !visible(matched!.element!);
   for (let attempt = 0; attempt < 16; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 60));
@@ -889,16 +907,13 @@ export async function fillCustomDropdown(el: HTMLElement, targetValue: string, f
       const after = readState();
       const stateChanged =
         verifyDropdownSelection(beforeClickState, after, [matched.text, matched.value]) ||
-        (typedSearch && after.expanded !== true && verifyDropdownSelection(original, after, [matched.text, matched.value]));
+        (typedSearch && (after.expanded !== true || menuClosed()) && verifyDropdownSelection(original, after, [matched.text, matched.value]));
       if (stateChanged &&
         [after.value, after.text, after.selected].some(value => !!value && expected(value))) return true;
     }
   }
   if (typedSearch && searchInput && searchInput.isConnected && searchInput.value === targetValue) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    if (setter) setter.call(searchInput, priorSearchValue);
-    else searchInput.value = priorSearchValue;
-    searchInput.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: priorSearchValue, inputType: "deleteContentBackward" }));
+    writeSearch(priorSearchValue, "deleteContentBackward");
   }
   return false;
 }

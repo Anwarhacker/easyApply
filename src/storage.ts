@@ -55,7 +55,7 @@ export async function saveProfiles(profiles: Profile[], activeProfileId?: string
   });
 }
 export async function patchProfileValues(baseline: Profile, values: Partial<Profile["values"]>) {
-  return navigator.locks.request("easyapply-field-memory", async () => {
+  return withLock("easyapply-field-memory", async () => {
     const data = await readData();
     const current = data.profiles.find(p => p.id === baseline.id);
     if (!current) throw Error("This profile was deleted. Create or select a saved profile.");
@@ -79,7 +79,7 @@ export async function saveApplications(applications: Application[]) {
   });
 }
 export async function commitApplicationChanges(baseline: Application[], desired: Application[]) {
-  return navigator.locks.request("easyapply-applications", async () => {
+  return withLock("easyapply-applications", async () => {
     const { applications } = await readData();
     const merged = mergeApplicationChanges(applications, baseline, desired);
     await saveApplications(merged);
@@ -88,7 +88,7 @@ export async function commitApplicationChanges(baseline: Application[], desired:
 }
 export async function recordApplication(value: unknown) {
   const app = applicationSchema.parse(value);
-  return navigator.locks.request("easyapply-applications", async () => {
+  return withLock("easyapply-applications", async () => {
     const { applications } = await readData();
     const duplicate = applications.some(saved => sameApplication(saved, app));
     if (!duplicate && applications.some(saved => saved.id === app.id)) throw Error("An application with this ID already exists.");
@@ -136,18 +136,20 @@ export async function seal(id: string, pass: string, value: Sensitive) {
     await key(pass, salt),
     new TextEncoder().encode(JSON.stringify(value)),
   );
-  await chrome.storage.local.set({
-    ["vault:" + id]: {
-      version: 2,
-      salt: [...salt],
-      iv: [...iv],
-      data: [...new Uint8Array(data)],
-    } satisfies Vault,
+  await withLock(`easyapply-vault:${id}`, async () => {
+    await chrome.storage.local.set({
+      ["vault:" + id]: {
+        version: 2,
+        salt: [...salt],
+        iv: [...iv],
+        data: [...new Uint8Array(data)],
+      } satisfies Vault,
+    });
   });
 }
 export async function unlock(id: string, pass: string): Promise<Sensitive> {
   const k = "vault:" + id;
-  const saved = (await chrome.storage.local.get(k))[k];
+  const saved = await withLock(`easyapply-vault:${id}`, async () => (await chrome.storage.local.get(k))[k]);
   if (!saved) throw Error("No encrypted identity saved for this profile.");
   try {
     const d = vaultSchema.parse(saved);
