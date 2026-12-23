@@ -163,7 +163,7 @@ export const backupCategories: {id:Category;label:string}[] = [
 
 export type ChangeCounts = { add:number; update:number; retain:number; remove:number };
 export type ImportPreview = Record<Category, ChangeCounts>;
-type ImportPlan = { writes:Record<string,unknown>; removeKeys:string[]; touchedKeys:string[]; priorStorage:Record<string,unknown>; priorResumes:Record<string,StoredResume|null>; resumeWrites:Record<string,StoredResume>; removeResumeIds:string[]; preview:ImportPreview };
+type ImportPlan = { writes:Record<string,unknown>; removeKeys:string[]; touchedKeys:string[]; priorStorage:Record<string,unknown>; priorResumes:Record<string,StoredResume|null>; resumeWrites:Record<string,StoredResume>; removeResumeIds:string[]; preview:ImportPreview; snapshotToken:string };
 
 function emptyPreview(): ImportPreview {
   return Object.fromEntries(categories.map(category=>[category,{add:0,update:0,retain:0,remove:0}])) as ImportPreview;
@@ -307,14 +307,73 @@ async function planImport(backup:Backup, mode:"merge"|"replace"):Promise<ImportP
   if(data.activeProfileId!==undefined) preview.activeProfileId=summarize(currentActive?[{id:"active",value:currentActive}]:[],activeProfileId?[{id:"active",value:activeProfileId}]:[],row=>row.id);
   const touchedKeys=[...new Set([...Object.keys(writes),...removeKeys])];
   const touchedResumeIds=[...new Set([...Object.keys(resumeWrites),...removeResumeIds])];
-  return {writes,removeKeys,touchedKeys,priorStorage:Object.fromEntries(touchedKeys.map(key=>[key,current[key]])),priorResumes:Object.fromEntries(touchedResumeIds.map(id=>[id,oldResumes[id]??null])),resumeWrites,removeResumeIds,preview};
+  // Hash the exact pre-import state of all touched categories and records so even
+  // same-count concurrent edits (e.g. changing a profile email while update count
+  // remains 1) are detected between preview and commit.
+  const snapshotPayload = {
+    mode,
+    categories: backup.metadata.categories,
+    profiles: data.profiles ? oldProfiles : undefined,
+    applications: data.applications ? oldApplications : undefined,
+    activeProfileId: data.activeProfileId !== undefined ? currentActive : undefined,
+    answerLibrary: data.answerLibrary ? oldAnswers : undefined,
+    customEntries: inspectCustom ? oldCustom : undefined,
+    learning: inspectLearning ? oldLearning : undefined,
+    learnedAutofill: inspectLearning ? oldLearnedAutofill : undefined,
+    resumes: inspectResumes ? oldResumes : undefined,
+  };
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(stableStringify(snapshotPayload)),
+  );
+  const snapshotToken = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+  return {writes,removeKeys,touchedKeys,priorStorage:Object.fromEntries(touchedKeys.map(key=>[key,current[key]])),priorResumes:Object.fromEntries(touchedResumeIds.map(id=>[id,oldResumes[id]??null])),resumeWrites,removeResumeIds,preview,snapshotToken};
+}
+
+function readLocksForBackup(backup: Backup, mode: "merge" | "replace"): { head: string[]; includeCustom: boolean; includeResumes: boolean } {
+  const data = backup.data;
+  const replace = mode === "replace";
+  const head: string[] = [];
+  if (data.profiles || data.activeProfileId !== undefined || data.customEntries || data.learningPreferences || data.resumes) {
+    head.push("easyapply-field-memory");
+  }
+  if (data.applications) head.push("easyapply-applications");
+  if (data.answerLibrary) head.push("easyapply-answer-library");
+  return {
+    head,
+    includeCustom: !!data.customEntries || (replace && !!data.profiles),
+    includeResumes: !!data.resumes || (replace && !!data.profiles),
+  };
+}
+
+/** Calculate an import preview and a snapshot token under canonical locks. */
+export async function previewBackupImportWithSnapshot(backup:Backup,mode:"merge"|"replace"):Promise<{ preview: ImportPreview; snapshotToken: string }> {
+  const validated = validateBackupEnvelope(backup);
+  const lockSpec = readLocksForBackup(validated, mode);
+  return withLocks(lockSpec.head, async () => {
+    const customIds = new Set<string>();
+    if (lockSpec.includeCustom) {
+      const currentKeys = Object.keys(await chrome.storage.local.get(null));
+      for (const key of currentKeys) if (key.startsWith("custom:")) customIds.add(key.slice(7));
+      for (const id of Object.keys(validated.data.customEntries ?? {})) customIds.add(id);
+      for (const profile of validated.data.profiles ?? []) customIds.add(profile.id);
+    }
+    const tailLocks = [
+      ...[...customIds].sort().map(id => `easyApply-custom:${id}`),
+      ...(lockSpec.includeResumes ? ["easyapply-resumes"] : []),
+    ];
+    return withLocks(tailLocks, async () => {
+      const plan = await planImport(validated, mode);
+      return { preview: plan.preview, snapshotToken: plan.snapshotToken };
+    });
+  });
 }
 
 export async function previewBackupImport(backup:Backup,mode:"merge"|"replace"):Promise<ImportPreview> {
-  return (await planImport(backup,mode)).preview;
+  return (await previewBackupImportWithSnapshot(backup,mode)).preview;
 }
 
-export async function importBackup(backup: Backup, mode:"merge"|"replace", options?: { expectedPreview?: ImportPreview }): Promise<ImportPreview> {
+export async function importBackup(backup: Backup, mode:"merge"|"replace", options?: { expectedPreview?: ImportPreview; expectedSnapshot?: string }): Promise<ImportPreview> {
   const validated = validateBackupEnvelope(backup);
   return withLocks([
     "easyapply-backup-import",
@@ -331,6 +390,9 @@ export async function importBackup(backup: Backup, mode:"merge"|"replace", optio
     const tailLocks = [...[...customIds].sort().map(id => `easyApply-custom:${id}`), "easyapply-resumes"];
     return withLocks(tailLocks, async () => {
       const plan=await planImport(validated,mode);
+      if (options?.expectedSnapshot && plan.snapshotToken !== options.expectedSnapshot) {
+        throw Error("Saved data changed in another window after the import preview was calculated. Review the updated preview before importing.");
+      }
       if (options?.expectedPreview && stableStringify(plan.preview) !== stableStringify(options.expectedPreview)) {
         throw Error("Saved data changed in another window after the import preview was calculated. Review the updated preview before importing.");
       }

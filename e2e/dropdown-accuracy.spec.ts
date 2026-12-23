@@ -134,6 +134,65 @@ test("custom dropdowns preserve native indices and select only owned, accepted o
       const virtRestored = virtInput.value;
       const virtHit = await fillCustomDropdown(virtWrap, "Hyderabad", "city");
 
+      // Read-only combobox with portaled menu attached to document.body
+      const roWrap = document.createElement("div");
+      roWrap.innerHTML = `<input id="ro-combo" role="combobox" readonly aria-expanded="false" placeholder="Select Work Mode" />`;
+      document.body.append(roWrap);
+      const roCombo = document.getElementById("ro-combo") as HTMLInputElement;
+      roCombo.addEventListener("click", () => {
+        if (document.getElementById("ro-portal")) return;
+        const portal = document.createElement("div");
+        portal.id = "ro-portal";
+        portal.setAttribute("role", "listbox");
+        portal.innerHTML = `<div role="option" data-value="Hybrid">Hybrid</div><div role="option" data-value="Remote">Remote</div>`;
+        document.body.append(portal);
+        roCombo.setAttribute("aria-controls", "ro-portal");
+        roCombo.setAttribute("aria-expanded", "true");
+        portal.querySelectorAll<HTMLElement>("[role='option']").forEach((opt) => {
+          opt.addEventListener("click", () => {
+            roCombo.value = opt.textContent!;
+            roCombo.setAttribute("data-selected-value", opt.getAttribute("data-value")!);
+            roCombo.setAttribute("aria-expanded", "false");
+            portal.remove();
+          });
+        });
+      });
+      const roAccepted = await fillCustomDropdown(roCombo, "Remote", "workMode");
+
+      // Keyboard-only selection fallback when a single owned option ignores pointer/click
+      const kbWrap = document.createElement("div");
+      kbWrap.innerHTML = `<input id="kb-combo" role="combobox" aria-expanded="false" aria-controls="kb-list" />`;
+      document.body.append(kbWrap);
+      const kbCombo = document.getElementById("kb-combo") as HTMLInputElement;
+      const kbList = document.createElement("div");
+      kbList.id = "kb-list";
+      kbList.setAttribute("role", "listbox");
+      kbList.style.display = "none";
+      kbList.innerHTML = `<div role="option" data-value="KA">Karnataka</div>`;
+      document.body.append(kbList);
+      kbCombo.addEventListener("click", () => {
+        kbCombo.setAttribute("aria-expanded", "true");
+        kbList.style.display = "block";
+      });
+      kbCombo.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          kbCombo.value = "Karnataka";
+          kbCombo.setAttribute("data-selected-value", "KA");
+          kbCombo.setAttribute("aria-expanded", "false");
+          kbList.style.display = "none";
+        }
+      });
+      const kbAccepted = await fillCustomDropdown(kbCombo, "Karnataka", "state");
+
+      // Duplicate values with blank labels must be rejected as ambiguous
+      const dvWrap = document.createElement("div");
+      dvWrap.innerHTML = `<div id="dv-trigger" role="combobox" aria-expanded="false" aria-controls="dv-list">Select</div><div id="dv-list" role="listbox" style="display:none"><div role="option" data-value="DUP"></div><div role="option" data-value="DUP"></div></div>`;
+      document.body.append(dvWrap);
+      const dvTrigger = document.getElementById("dv-trigger")!;
+      const dvList = document.getElementById("dv-list")!;
+      dvTrigger.addEventListener("click", () => { dvTrigger.setAttribute("aria-expanded", "true"); dvList.style.display = "block"; });
+      const dvRejected = await fillCustomDropdown(dvTrigger, "DUP");
+
       return {
         nativeOK,
         selected,
@@ -158,6 +217,12 @@ test("custom dropdowns preserve native indices and select only owned, accepted o
         virtRestored,
         virtHit,
         virtValue: virtWrap.getAttribute("data-selected-value"),
+        roAccepted,
+        roValue: roCombo.getAttribute("data-selected-value"),
+        kbAccepted,
+        kbValue: kbCombo.getAttribute("data-selected-value"),
+        dvRejected,
+        dvValue: dvTrigger.getAttribute("data-selected-value"),
       };
     });
     expect(result).toEqual({
@@ -184,6 +249,12 @@ test("custom dropdowns preserve native indices and select only owned, accepted o
       virtRestored: "",
       virtHit: true,
       virtValue: "Hyderabad",
+      roAccepted: true,
+      roValue: "Remote",
+      kbAccepted: true,
+      kbValue: "KA",
+      dvRejected: false,
+      dvValue: null,
     });
   } finally { await browser.close(); }
 });

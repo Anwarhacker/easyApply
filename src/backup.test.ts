@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { createBackup, parseBackup, importBackup, previewBackupImport, type Backup } from "./backup";
+import { createBackup, parseBackup, importBackup, previewBackupImport, previewBackupImportWithSnapshot, type Backup } from "./backup";
 import { savedAnswerSchema } from "./answer-library";
 import { blankProfile } from "./model";
 
 import { saveActiveProfile, patchProfileValues, recordApplication } from "./storage";
 
-const resumeStore = vi.hoisted(() => ({ items:new Map<string, {name:string;size:number;type:string;dataBase64:string;updatedAt:string}>(), failBeforeNames:new Set<string>(), failAfterNames:new Set<string>() }));
+const resumeStore = vi.hoisted(() => ({ items:new Map<string, {name:string;size:number;type:string;dataBase64:string;updatedAt:string}>(), failBeforeNames:new Set<string>(), failAfterNames:new Set<string>(), failDeleteIds:new Set<string>() }));
 vi.mock("./resume-vault", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./resume-vault")>();
   return {
@@ -18,7 +18,10 @@ vi.mock("./resume-vault", async (importOriginal) => {
       if(resumeStore.failAfterNames.has(item.name)) throw Error("simulated IndexedDB write failure after write");
       return item;
     },
-    deleteStoredResumeDirect:async (id:string)=>{resumeStore.items.delete(id);},
+    deleteStoredResumeDirect:async (id:string)=>{
+      if(resumeStore.failDeleteIds.has(id)) throw Error("simulated IndexedDB delete failure");
+      resumeStore.items.delete(id);
+    },
   };
 });
 
@@ -443,5 +446,92 @@ describe("easyApply backup validation",()=>{
     await expect(parseBackup(file({...empty,metadata:{...empty.metadata,schemaVersion:99}}))).rejects.toThrow("schema version");
     const badProfile={...blankProfile(),unexpected:"injected"};
     await expect(parseBackup(file({...empty,data:{...empty.data,profiles:[badProfile]}}))).rejects.toThrow("unsupported fields");
+  });
+
+  it("rejects same-count concurrent value-only edits using expectedSnapshot",async()=>{
+    const p1={...blankProfile("One"),id:"p1",values:{...blankProfile().values,email:"initial@example.invalid"}};
+    const incoming={...p1,values:{...p1.values,email:"backup@example.invalid"}};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{profiles:[incoming]},metadata:{categories:["profiles"],schemaVersion:2}} as Backup;
+    const { preview, snapshotToken }=await previewBackupImportWithSnapshot(backup,"merge");
+    expect(preview.profiles).toEqual({add:0,update:1,retain:0,remove:0});
+    // Another window edits the exact same profile email; update count stays 1!
+    await patchProfileValues(p1,{email:"concurrent@example.invalid"});
+    await expect(importBackup(backup,"merge",{expectedPreview:preview,expectedSnapshot:snapshotToken})).rejects.toThrow("changed in another window");
+    expect((storage.profiles as Array<typeof p1>)[0].values.email).toBe("concurrent@example.invalid");
+    vi.unstubAllGlobals();
+  });
+
+  it("acquires canonical locks during previewBackupImportWithSnapshot",async()=>{
+    const acquired:string[]=[];
+    vi.stubGlobal("navigator",{locks:{request:async<T>(name:string,cb:()=>Promise<T>)=>{acquired.push(name);return cb();}}});
+    const p1={...blankProfile("One"),id:"p1"};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[],"easyapply.answer-library":[],"custom:p1":[]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{profiles:[p1],applications:[],answerLibrary:[],customEntries:{p1:[]},resumes:{}},metadata:{categories:["profiles","applications","answerLibrary","customEntries","resumes"],schemaVersion:2}} as Backup;
+    await previewBackupImportWithSnapshot(backup,"merge");
+    expect(acquired).toEqual([
+      "easyapply-field-memory",
+      "easyapply-applications",
+      "easyapply-answer-library",
+      "easyApply-custom:p1",
+      "easyapply-resumes",
+    ]);
+    vi.unstubAllGlobals();
+  });
+
+  it("rolls back Chrome storage and keeps existing resumes when IndexedDB resume deletion fails",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const existingResume={name:"keep.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Sw==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const existingApp={id:"app-keep",company:"Keep Co",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    resumeStore.items.clear(); resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear(); resumeStore.failDeleteIds.clear();
+    resumeStore.items.set("p1",existingResume);
+    resumeStore.failDeleteIds.add("p1");
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[existingApp]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[],resumes:{}},metadata:{categories:["applications","resumes"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Previous data was restored");
+    expect(storage.applications).toEqual([existingApp]);
+    expect(resumeStore.items.get("p1")).toEqual(existingResume);
+    resumeStore.failDeleteIds.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects linked customEntries, learningPreferences, or resumes for a missing profile",async()=>{
+    const storage:Record<string,unknown>={profiles:[],activeProfileId:""};
+    const set=vi.fn();
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async()=>({...storage}),
+      set,
+      remove:async()=>{},
+    }}});
+    const orphanResume={name:"orphan.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,bw==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{resumes:{missing:orphanResume}},metadata:{categories:["resumes"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"merge")).rejects.toThrow("missing profile missing");
+    expect(set).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

@@ -15,8 +15,20 @@
  */
 
 // In-process FIFO queue fallback when Web Locks API is unavailable (e.g. non-browser
-// tests or restricted contexts). Cross-window serialization requires navigator.locks.
+// tests or restricted contexts). This does NOT coordinate separate extension contexts
+// (service worker, popup, or settings tabs); cross-context mutual exclusion requires
+// navigator.locks.
 const fallbackQueues = new Map<string, Promise<void>>();
+
+/** Return true when the browser Web Locks API is available for cross-context locking. */
+export function hasWebLocks(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.locks?.request === "function";
+}
+
+/** Report the mutual-exclusion guarantee available in the current runtime. */
+export function getLockGuarantee(): "cross-context" | "single-context" {
+  return hasWebLocks() ? "cross-context" : "single-context";
+}
 
 function runInFallbackQueue<T>(name: string, fn: () => Promise<T>): Promise<T> {
   const previous = fallbackQueues.get(name) ?? Promise.resolve();
@@ -36,7 +48,7 @@ function runInFallbackQueue<T>(name: string, fn: () => Promise<T>): Promise<T> {
 
 /** Acquire a Web Lock when available, or fall back to an in-process FIFO mutex. */
 export function withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
-  if (typeof navigator !== "undefined" && typeof navigator.locks?.request === "function") {
+  if (hasWebLocks()) {
     return navigator.locks.request(name, fn);
   }
   return runInFallbackQueue(name, fn);

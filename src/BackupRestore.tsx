@@ -6,10 +6,12 @@ import {
   importBackup,
   parseBackup,
   previewBackupImport,
+  previewBackupImportWithSnapshot,
   type Backup,
   type Category,
   type ImportPreview,
 } from "./backup";
+import { getLockGuarantee } from "./locks";
 
 export function BackupRestore() {
   const [selected, setSelected] = useState<Category[]>(
@@ -99,7 +101,13 @@ export function BackupRestore() {
     setBusy(true);
     setError("");
     let currentPreview:ImportPreview;
-    try { currentPreview=await previewBackupImport(backup,mode); setPreview(currentPreview); }
+    let snapshotToken:string;
+    try {
+      const planned=await previewBackupImportWithSnapshot(backup,mode);
+      currentPreview=planned.preview;
+      snapshotToken=planned.snapshotToken;
+      setPreview(currentPreview);
+    }
     catch(e) { setBusy(false); setError(e instanceof Error?e.message:"Unable to calculate import changes."); return; }
     const scope = backup.metadata.categories
       .map((id) => backupCategories.find((item) => item.id === id)?.label ?? id)
@@ -116,7 +124,7 @@ export function BackupRestore() {
     if (!window.confirm(warning)) { setBusy(false); return; }
     setMessage("");
     try {
-      const changed = await importBackup(backup, mode, { expectedPreview: currentPreview });
+      const changed = await importBackup(backup, mode, { expectedPreview: currentPreview, expectedSnapshot: snapshotToken });
       const totals=Object.values(changed).reduce((sum,count)=>({add:sum.add+count.add,update:sum.update+count.update,retain:sum.retain+count.retain,remove:sum.remove+count.remove}),{add:0,update:0,retain:0,remove:0});
       setMessage(
         `Import complete: ${totals.add} added, ${totals.update} updated, ${totals.retain} retained, ${totals.remove} removed (${scope}).`,
@@ -241,6 +249,11 @@ export function BackupRestore() {
       {message && (
         <p className="backup-success" role="status">
           {message}
+        </p>
+      )}
+      {getLockGuarantee() === "single-context" && (
+        <p className="backup-error" role="status">
+          Cross-window locking is unavailable in this browser context. Close other easyApply windows before importing or exporting data.
         </p>
       )}
       {error && (

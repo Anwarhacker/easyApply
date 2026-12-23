@@ -113,38 +113,40 @@ export function signals(el: Control): string[] {
   const controlSelector =
     "input,textarea,select,lyte-dropdown,lyte-select,crm-select,crm-dropdown,crm-multi-select,crux-select,crux-dropdown,crux-select-component,crux-dropdown-component,mat-select,p-dropdown,el-select,v-select,ant-select,lightning-combobox,lightning-base-combobox,[data-zcui*='select'],[data-zcui*='dropdown'],[data-component*='select'],[data-component*='dropdown'],[data-field-type*='select'],[data-field-type*='dropdown'],[role='combobox'],[role='listbox'],[aria-haspopup='listbox']";
   const nearbyLabels: string[] = [];
-  let container = el.parentElement;
-  for (
-    let depth = 0;
-    container && depth < 5;
-    depth++, container = container.parentElement
-  ) {
-    if (container.matches("form,body,fieldset")) break;
-    const rawControls = [...container.querySelectorAll(controlSelector)].filter((c) => {
-      if (c instanceof HTMLInputElement && c.type === "hidden") return false;
-      if (c !== el && el.contains(c)) return false;
-      return true;
-    });
-    const ownedListIds = new Set(
-      rawControls
-        .filter((c) => c.getAttribute("role") !== "listbox")
-        .flatMap((c) => `${c.getAttribute("aria-controls") || ""} ${c.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean))
-    );
-    const independentControls = rawControls.filter((c) => {
-      if (c.getAttribute("role") === "listbox" && c.id && ownedListIds.has(c.id)) return false;
-      return !rawControls.some((other) => other !== c && other.contains(c));
-    });
-    if (independentControls.length > 1) break;
-    for (const node of container.querySelectorAll("label,span,p,div,h1,h2,h3,h4,h5,h6,strong,dt,.lyteFieldLabel,.crux-field-label,.field-label")) {
-      if (el.contains(node)) continue;
-      const target = node.getAttribute("for");
-      if (target && target !== el.id) continue;
-      if (!isLeafLabelContainer(node)) continue;
-      const value = node.textContent?.trim() ?? "";
-      if (!value || value.length > 250 || isFieldNoise(value) || nearbyLabels.includes(value)) continue;
-      if (node.getClientRects().length > 0) {
-        nearbyLabels.push(value);
-        if (nearbyLabels.length >= 8) break;
+  if (!hasDirectLabel) {
+    let container = el.parentElement;
+    for (
+      let depth = 0;
+      container && depth < 5;
+      depth++, container = container.parentElement
+    ) {
+      if (container.matches("form,body,fieldset")) break;
+      const rawControls = [...container.querySelectorAll(controlSelector)].filter((c) => {
+        if (c instanceof HTMLInputElement && c.type === "hidden") return false;
+        if (c !== el && el.contains(c)) return false;
+        return true;
+      });
+      const ownedListIds = new Set(
+        rawControls
+          .filter((c) => c.getAttribute("role") !== "listbox")
+          .flatMap((c) => `${c.getAttribute("aria-controls") || ""} ${c.getAttribute("aria-owns") || ""}`.split(/\s+/).filter(Boolean))
+      );
+      const independentControls = rawControls.filter((c) => {
+        if (c.getAttribute("role") === "listbox" && c.id && ownedListIds.has(c.id)) return false;
+        return !rawControls.some((other) => other !== c && other.contains(c));
+      });
+      if (independentControls.length > 1) break;
+      for (const node of container.querySelectorAll("label,span,p,div,h1,h2,h3,h4,h5,h6,strong,dt,.lyteFieldLabel,.crux-field-label,.field-label")) {
+        if (el.contains(node)) continue;
+        const target = node.getAttribute("for");
+        if (target && target !== el.id) continue;
+        if (!isLeafLabelContainer(node)) continue;
+        const value = node.textContent?.trim() ?? "";
+        if (!value || value.length > 250 || isFieldNoise(value) || nearbyLabels.includes(value)) continue;
+        if (node.getClientRects().length > 0) {
+          nearbyLabels.push(value);
+          if (nearbyLabels.length >= 8) break;
+        }
       }
     }
   }

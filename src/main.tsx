@@ -820,10 +820,24 @@ function App() {
                               if (!current.profiles.some(p => p.id === active))
                                 throw Error("This profile was already deleted in another window.");
                               const next = current.profiles.filter(p => p.id !== active);
-                              await deleteStoredResumeDirect(active);
-                              await chrome.storage.local.remove(["vault:" + active, "custom:" + active, "easyapply.learning:" + active, "easyapply.learned-autofill:" + active]);
+                              // Remove the profile record first so a Chrome storage error cannot
+                              // leave an active profile pointing at an already-deleted resume.
                               await saveProfiles(next, current.activeProfileId === active ? "" : current.activeProfileId);
                               setProfiles(next);
+                              const cleanupIssues: string[] = [];
+                              try {
+                                await chrome.storage.local.remove(["vault:" + active, "custom:" + active, "easyapply.learning:" + active, "easyapply.learned-autofill:" + active]);
+                              } catch {
+                                cleanupIssues.push("profile-scoped Chrome storage entries");
+                              }
+                              try {
+                                await deleteStoredResumeDirect(active);
+                              } catch {
+                                cleanupIssues.push("stored resume file");
+                              }
+                              if (cleanupIssues.length) {
+                                throw Error(`Profile deleted, but cleanup failed for: ${cleanupIssues.join(", ")}.`);
+                              }
                             });
                             choose("");
                             setMessage("Profile deleted.");

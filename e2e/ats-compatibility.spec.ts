@@ -9,6 +9,7 @@ interface PlatformMetrics {
   evidenceType: "synthetic-fixture";
   detected: number;
   expectedControls: number;
+  expectedRecognized: number;
   duplicateIds: number;
   duplicateSignatures: number;
   duplicateRate: number;
@@ -185,6 +186,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       evidenceType: "synthetic-fixture",
       detected: lever1.preview.matches.length,
       expectedControls: 7,
+      expectedRecognized: 6,
       ...leverDupes,
       recognized: lever1.preview.matches.filter((m) => m.field).length,
       fillAttempted: lever1.selectedMatches.length,
@@ -230,6 +232,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       evidenceType: "synthetic-fixture",
       detected: ashby.preview.matches.length,
       expectedControls: 4,
+      expectedRecognized: 4,
       ...ashbyDupes,
       recognized: ashby.preview.matches.filter((m) => m.field).length,
       fillAttempted: ashby.selectedMatches.length,
@@ -286,6 +289,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       evidenceType: "synthetic-fixture",
       detected: workday.preview.matches.length,
       expectedControls: 2,
+      expectedRecognized: 2,
       ...wdDupes,
       recognized: workday.preview.matches.filter((m) => m.field).length,
       fillAttempted: workday.selectedMatches.length,
@@ -338,6 +342,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       evidenceType: "synthetic-fixture",
       detected: sr.preview.matches.length,
       expectedControls: 3,
+      expectedRecognized: 3,
       ...srDupes,
       recognized: sr.preview.matches.filter((m) => m.field).length,
       fillAttempted: sr.selectedMatches.length,
@@ -391,6 +396,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       evidenceType: "synthetic-fixture",
       detected: li.preview.matches.length,
       expectedControls: 6,
+      expectedRecognized: 5,
       ...liDupes,
       recognized: li.preview.matches.filter((m) => m.field).length,
       fillAttempted: li.selectedMatches.length,
@@ -498,6 +504,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
       evidenceType: "synthetic-fixture",
       detected: ef.preview.matches.length,
       expectedControls: 10,
+      expectedRecognized: 10,
       ...efDupes,
       recognized: ef.preview.matches.filter((m) => m.field).length,
       fillAttempted: ef.selectedMatches.length,
@@ -535,6 +542,7 @@ test("validates multi-platform ATS & framework fixtures (React, Angular, Vue, Sh
     );
     for (const row of metrics) {
       expect(row.detected, `${row.platform}: detected vs expectedControls`).toBe(row.expectedControls);
+      expect(row.recognized, `${row.platform}: recognized vs expectedRecognized`).toBe(row.expectedRecognized);
       expect(row.duplicateIds, `${row.platform}: duplicate IDs`).toBe(0);
       expect(row.duplicateSignatures, `${row.platform}: duplicate signatures`).toBe(0);
       expect(row.duplicateRate, `${row.platform}: duplicate rate`).toBe(0);

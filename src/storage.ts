@@ -46,6 +46,7 @@ export async function readData(): Promise<{
       : (profiles.data.find((p) => p.id === d.activeProfileId)?.id ?? ""),
   };
 }
+/** Low-level writer. Callers must hold the `easyapply-field-memory` lock. */
 export async function saveProfiles(profiles: Profile[], activeProfileId?: string) {
   if (activeProfileId && !profiles.some((p) => p.id === activeProfileId))
     throw Error("Select a saved profile.");
@@ -73,6 +74,7 @@ export async function saveActiveProfile(id: string) {
     await chrome.storage.local.set({ activeProfileId: id });
   });
 }
+/** Low-level writer. Callers must hold the `easyapply-applications` lock. */
 export async function saveApplications(applications: Application[]) {
   await chrome.storage.local.set({
     applications: z.array(applicationSchema).max(5000).parse(applications),
