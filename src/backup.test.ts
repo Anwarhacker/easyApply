@@ -534,4 +534,91 @@ describe("easyApply backup validation",()=>{
     expect(set).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  it("rolls back Chrome storage when Chrome storage removal fails during replace import",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const oldEntry={id:"11111111-1111-4111-8111-111111111111",title:"Keep note",value:"https://keep.example.invalid"};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1","custom:p1":[oldEntry],"custom:p2":[oldEntry]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async()=>{throw Error("simulated Chrome storage remove failure");},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{customEntries:{p1:[]}},metadata:{categories:["customEntries"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Previous data was restored: simulated Chrome storage remove failure");
+    expect(storage["custom:p1"]).toEqual([oldEntry]);
+    expect(storage["custom:p2"]).toEqual([oldEntry]);
+    vi.unstubAllGlobals();
+  });
+
+  it("detects concurrent Answer Library and resume changes between preview and commit via expectedSnapshot",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const ans1={id:"a1",question:"Favorite project?",answer:"Initial",category:"general",tags:[],roleTypes:[],favorite:false,usageCount:0,createdAt:1,updatedAt:1};
+    const r1={name:"r1.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,QQ==",updatedAt:"2026-01-01T00:00:00.000Z"};
+    const r2={name:"r2.txt",size:1,type:"text/plain",dataBase64:"data:text/plain;base64,Qg==",updatedAt:"2026-06-01T00:00:00.000Z"};
+    resumeStore.items.clear(); resumeStore.failBeforeNames.clear(); resumeStore.failAfterNames.clear(); resumeStore.failDeleteIds.clear();
+    resumeStore.items.set("p1",r1);
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1","easyapply.answer-library":[ans1]};
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>Object.assign(storage,values),
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const ansBackup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{answerLibrary:[{...ans1,answer:"From backup"}]},metadata:{categories:["answerLibrary"],schemaVersion:2}} as unknown as Backup;
+    const snap1=await previewBackupImportWithSnapshot(ansBackup,"merge");
+    storage["easyapply.answer-library"]=[{...ans1,answer:"Concurrent edit"}];
+    await expect(importBackup(ansBackup,"merge",{expectedPreview:snap1.preview,expectedSnapshot:snap1.snapshotToken})).rejects.toThrow("changed in another window");
+
+    const resBackup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{resumes:{p1:r2}},metadata:{categories:["resumes"],schemaVersion:2}} as Backup;
+    const snap2=await previewBackupImportWithSnapshot(resBackup,"merge");
+    resumeStore.items.set("p1",{...r1,updatedAt:"2026-03-01T00:00:00.000Z"});
+    await expect(importBackup(resBackup,"merge",{expectedPreview:snap2.preview,expectedSnapshot:snap2.snapshotToken})).rejects.toThrow("changed in another window");
+    vi.unstubAllGlobals();
+  });
+
+  it("serializes two simultaneous backup imports without losing unrelated records",async()=>{
+    const p1={...blankProfile("One"),id:"p1"};
+    const appA={id:"app-a",company:"Alpha",position:"SWE",url:"https://example.invalid/a",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const appB={id:"app-b",company:"Beta",position:"SWE",url:"https://example.invalid/b",appliedDate:"2026-01-02",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[p1],activeProfileId:"p1",applications:[]};
+    vi.stubGlobal("navigator",{});
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async(keys:unknown)=>{
+        await new Promise(resolve=>setTimeout(resolve,4));
+        if(keys===null) return {...storage};
+        const names=Array.isArray(keys)?keys:[keys];
+        return Object.fromEntries(names.filter(k=>typeof k==="string").map(k=>[String(k),storage[String(k)]]));
+      },
+      set:async(values:Record<string,unknown>)=>{await new Promise(resolve=>setTimeout(resolve,4));Object.assign(storage,values);},
+      remove:async(keys:string|string[])=>{for(const key of Array.isArray(keys)?keys:[keys]) delete storage[key];},
+    }}});
+    const backupA={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[appA]},metadata:{categories:["applications"],schemaVersion:2}} as Backup;
+    const backupB={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[appB]},metadata:{categories:["applications"],schemaVersion:2}} as Backup;
+    await Promise.all([importBackup(backupA,"merge"),importBackup(backupB,"merge")]);
+    const saved=storage.applications as Array<{id:string}>;
+    expect(saved.map(row=>row.id).sort()).toEqual(["app-a","app-b"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("reports incomplete recovery when read-back verification fails after rollback",async()=>{
+    const appOld={id:"old-app",company:"Old Co",position:"Engineer",url:"",appliedDate:"2026-01-01",status:"Applied",resume:"",notes:""};
+    const storage:Record<string,unknown>={profiles:[],applications:[appOld]};
+    let reads=0;
+    vi.stubGlobal("chrome",{storage:{local:{
+      get:async()=>{reads++;if(reads>=3) return {applications:[]}; return {...storage};},
+      set:async(values:Record<string,unknown>)=>{Object.assign(storage,values);throw Error("simulated write failure");},
+      remove:async()=>{},
+    }}});
+    const backup={app:"easyApply",formatVersion:2,exportedAt:"2026-10-09T00:00:00.000Z",data:{applications:[]},metadata:{categories:["applications"],schemaVersion:2}} as Backup;
+    await expect(importBackup(backup,"replace")).rejects.toThrow("Recovery was incomplete");
+    vi.unstubAllGlobals();
+  });
 });

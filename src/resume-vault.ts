@@ -101,12 +101,13 @@ export async function saveStoredResumeItemDirect(
   profileId: string,
   item: StoredResume,
 ): Promise<StoredResume> {
+  const validated = validateResumeItemData(resumeItemSchema.parse(item));
   const db = await openDB();
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
-      tx.objectStore(STORE_NAME).put({ id: profileId || "default", ...item });
-      tx.oncomplete = () => resolve(item);
+      tx.objectStore(STORE_NAME).put({ id: profileId || "default", ...validated });
+      tx.oncomplete = () => resolve(validated);
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("Resume saving was interrupted. Please retry."));
     });
@@ -131,7 +132,16 @@ export async function getStoredResumeDirect(
         // validation and caused import verification to compare unequal data.
         const resume = { ...req.result } as StoredResume & { id?: string };
         delete resume.id;
-        resolve(resume);
+        const parsed = resumeItemSchema.safeParse(resume);
+        if (!parsed.success) {
+          reject(new Error("Stored resume data could not be validated. Existing data has not been changed."));
+          return;
+        }
+        try {
+          resolve(validateResumeItemData(parsed.data));
+        } catch {
+          reject(new Error("Stored resume data could not be validated. Existing data has not been changed."));
+        }
       };
       tx.onerror = () => reject(tx.error);
       tx.onabort = () => reject(tx.error || new Error("Resume loading was interrupted. Please retry."));

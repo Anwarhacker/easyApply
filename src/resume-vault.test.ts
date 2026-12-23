@@ -11,6 +11,8 @@ import {
   saveStoredResume,
   getStoredResume,
   deleteStoredResume,
+  saveStoredResumeItemDirect,
+  getStoredResumeDirect,
 } from "./resume-vault";
 
 describe("resume-vault", () => {
@@ -228,5 +230,129 @@ describe("resume document validation", () => {
       await expect(getStoredResume("profile")).rejects.toThrow("Storage unavailable");
       expect(open).not.toHaveBeenCalled();
     } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("resume IndexedDB validation and concurrency", () => {
+  function installFakeIndexedDB(initial: Record<string, unknown> = {}, failNextPut = false) {
+    const records = new Map<string, unknown>(Object.entries(initial));
+    let shouldFailPut = failNextPut;
+    const fakeDB = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: () => ({}),
+      close: () => {},
+      transaction: (_storeName: string, mode: string) => {
+        const tx: {
+          oncomplete: (() => void) | null;
+          onerror: (() => void) | null;
+          onabort: (() => void) | null;
+          error: Error | null;
+          objectStore: () => unknown;
+        } = {
+          oncomplete: null,
+          onerror: null,
+          onabort: null,
+          error: null,
+          objectStore: () => ({
+            put: (value: { id: string }) => {
+              queueMicrotask(() => {
+                if (shouldFailPut) {
+                  shouldFailPut = false;
+                  tx.error = new Error("Simulated IDB quota error");
+                  tx.onabort?.();
+                  return;
+                }
+                records.set(value.id, { ...value });
+                tx.oncomplete?.();
+              });
+            },
+            get: (key: string) => {
+              const req: { result: unknown } = { result: undefined };
+              queueMicrotask(() => {
+                req.result = records.get(key);
+                tx.oncomplete?.();
+              });
+              return req;
+            },
+            delete: (key: string) => {
+              queueMicrotask(() => {
+                records.delete(key);
+                tx.oncomplete?.();
+              });
+            },
+          }),
+        };
+        if (mode !== "readonly" && mode !== "readwrite") throw new Error("Unsupported mode");
+        return tx;
+      },
+    };
+    vi.stubGlobal("indexedDB", {
+      open: () => {
+        const req: { result: unknown; onupgradeneeded: (() => void) | null; onsuccess: (() => void) | null; onerror: (() => void) | null } = {
+          result: fakeDB,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+        };
+        queueMicrotask(() => req.onsuccess?.());
+        return req;
+      },
+    });
+    return records;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects corrupted stored resume records on read without overwriting them", async () => {
+    const records = installFakeIndexedDB({
+      p1: { id: "p1", name: "broken.txt", size: 99, type: "text/plain", dataBase64: "data:text/plain;base64,YQ==", updatedAt: "2026-01-01T00:00:00.000Z" },
+    });
+    await expect(getStoredResumeDirect("p1")).rejects.toThrow("could not be validated");
+    expect(records.has("p1")).toBe(true);
+  });
+
+  it("rejects invalid resume items before opening IndexedDB on direct write", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("indexedDB", { open });
+    await expect(
+      saveStoredResumeItemDirect("p1", {
+        name: "bad.txt",
+        size: 10,
+        type: "text/plain",
+        dataBase64: "data:text/plain;base64,YQ==",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).rejects.toThrow("mismatched size/type");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("recovers cleanly after an aborted IndexedDB write and serializes save + delete", async () => {
+    installFakeIndexedDB({}, true);
+    const validItem = {
+      name: "ok.txt",
+      size: 1,
+      type: "text/plain",
+      dataBase64: "data:text/plain;base64,YQ==",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    await expect(saveStoredResumeItemDirect("p1", validItem)).rejects.toThrow("Simulated IDB quota error");
+    expect(await getStoredResumeDirect("p1")).toBeNull();
+
+    // Retry succeeds after transient IDB abort, then concurrent save/delete serialize cleanly.
+    await saveStoredResumeItemDirect("p1", validItem);
+    expect(await getStoredResumeDirect("p1")).toEqual(validItem);
+    await Promise.all([
+      saveStoredResume("p1", new File(["a"], "a.txt", { type: "text/plain" })),
+      deleteStoredResume("p1"),
+    ]);
+    // Because saveStoredResume converts the File to base64 before acquiring the lock,
+    // delete acquires first and save finishes second (no torn/corrupt record).
+    const afterRace = await getStoredResume("p1");
+    expect(afterRace?.name).toBe("a.txt");
+    expect(afterRace?.size).toBe(1);
+    await deleteStoredResume("p1");
+    expect(await getStoredResume("p1")).toBeNull();
   });
 });

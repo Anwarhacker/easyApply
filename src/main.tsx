@@ -31,9 +31,14 @@ import {
   patchProfileValues,
   saveActiveProfile,
   commitApplicationChanges,
+  deleteProfileRecoverable,
+  readPendingProfileCleanups,
+  retryPendingProfileCleanups,
+  PENDING_PROFILE_CLEANUPS_KEY,
   seal,
   unlock,
   restrictStorage,
+  type PendingProfileCleanup,
 } from "./storage";
 import contentPath from "./content?script";
 import { connectToPage, connectionError, withTimeout } from "./connection";
@@ -57,10 +62,9 @@ import { CoverLetterModal } from "./CoverLetterModal";
 import { ResumeVaultCard } from "./ResumeVaultCard";
 import {
   getStoredResume,
-  deleteStoredResumeDirect,
   type StoredResume,
 } from "./resume-vault";
-import { withLock, withLocks } from "./locks";
+import { withLock } from "./locks";
 function ProfileSection({ title, headingId, children }: { title: string; headingId?: string; children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   return <section className="card">
@@ -131,7 +135,8 @@ function App() {
     [failed, setFailed] = useState(false),
     [loaded, setLoaded] = useState(false),
     [pageUrl, setPageUrl] = useState(""),
-    [scanToken, setScanToken] = useState("");
+    [scanToken, setScanToken] = useState(""),
+    [pendingCleanups, setPendingCleanups] = useState<PendingProfileCleanup[]>([]);
   const working = useRef(false);
   const previewProfile = useRef<Profile | null>(null);
   function lockIdentity() {
@@ -172,6 +177,9 @@ function App() {
   useEffect(() => {
     const changed = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "local") return;
+      if (changes[PENDING_PROFILE_CLEANUPS_KEY]) {
+        void readPendingProfileCleanups().then(setPendingCleanups).catch(() => {});
+      }
       if (changes.applications && Array.isArray(changes.applications.newValue)) {
         const rows = changes.applications.newValue.map(value => applicationSchema.safeParse(value));
         if (rows.length <= 5000 && rows.every(row => row.success)) setApps(rows.flatMap(row => row.success ? [row.data] : []));
@@ -232,6 +240,7 @@ function App() {
       const d = await readData();
       setProfiles(d.profiles);
       setApps(d.applications);
+      setPendingCleanups(await readPendingProfileCleanups());
       const requestedProfile = new URLSearchParams(location.search).get("profile");
       const selectedId = d.profiles.some(p => p.id === requestedProfile) ? requestedProfile! : d.activeProfileId;
       choose(selectedId);
@@ -488,6 +497,35 @@ function App() {
           {message}
         </p>
       )}
+      {pendingCleanups.length > 0 && (
+        <div role="alert" className="notice error">
+          <span>
+            {pendingCleanups.length} deleted profile cleanup{pendingCleanups.length === 1 ? " is" : "s are"} incomplete.
+          </span>{" "}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const res = await retryPendingProfileCleanups();
+                setPendingCleanups(res.remaining);
+                if (res.remaining.length) {
+                  setFailed(true);
+                  setMessage(`Cleanup still incomplete for ${res.remaining.length} deleted profile(s). Retry again.`);
+                } else {
+                  setMessage(
+                    res.skippedRecreated.length
+                      ? "Pending cleanup cleared (skipped recreated profile IDs)."
+                      : "Pending profile cleanup completed.",
+                  );
+                }
+              }, "Retrying cleanup…")
+            }
+          >
+            Retry cleanup
+          </button>
+        </div>
+      )}
       <div role="status" aria-live="polite" aria-atomic="true">
         {profileSavedToast > 0 && (
           <div className="profile-saved-toast">
@@ -597,6 +635,12 @@ function App() {
                     await withLock("easyapply-field-memory", async () => {
                       const current = await readData();
                       const saved = current.profiles.find(p => p.id === data.id);
+                      if (!saved) {
+                        const pending = await readPendingProfileCleanups();
+                        if (pending.some(item => item.profileId === data.id)) {
+                          throw Error("Cleanup is still pending for this profile ID. Retry cleanup before creating a profile with the same ID.");
+                        }
+                      }
                       if (!saved && active === data.id) throw Error("This profile was deleted in another window. Your draft has not been saved.");
                       if (saved) {
                         const baseline = profileSchema.parse(form.formState.defaultValues);
@@ -810,37 +854,26 @@ function App() {
                           )
                         )
                           void run(async () => {
-                            await withLocks([
-                              "easyapply-field-memory",
-                              `easyApply-custom:${active}`,
-                              `easyapply-vault:${active}`,
-                              "easyapply-resumes",
-                            ], async () => {
-                              const current = await readData();
-                              if (!current.profiles.some(p => p.id === active))
-                                throw Error("This profile was already deleted in another window.");
-                              const next = current.profiles.filter(p => p.id !== active);
-                              // Remove the profile record first so a Chrome storage error cannot
-                              // leave an active profile pointing at an already-deleted resume.
-                              await saveProfiles(next, current.activeProfileId === active ? "" : current.activeProfileId);
-                              setProfiles(next);
-                              const cleanupIssues: string[] = [];
-                              try {
-                                await chrome.storage.local.remove(["vault:" + active, "custom:" + active, "easyapply.learning:" + active, "easyapply.learned-autofill:" + active]);
-                              } catch {
-                                cleanupIssues.push("profile-scoped Chrome storage entries");
-                              }
-                              try {
-                                await deleteStoredResumeDirect(active);
-                              } catch {
-                                cleanupIssues.push("stored resume file");
-                              }
-                              if (cleanupIssues.length) {
-                                throw Error(`Profile deleted, but cleanup failed for: ${cleanupIssues.join(", ")}.`);
-                              }
-                            });
+                            const result = await deleteProfileRecoverable(active);
+                            setProfiles(result.profiles);
                             choose("");
-                            setMessage("Profile deleted.");
+                            try {
+                              setPendingCleanups(await readPendingProfileCleanups());
+                            } catch {
+                              if (result.pendingCleanup) {
+                                setPendingCleanups(prev => [
+                                  ...prev.filter(item => item.profileId !== active),
+                                  { profileId: active, requestedAt: Date.now(), failedSteps: result.failedSteps },
+                                ]);
+                              }
+                            }
+                            if (result.pendingCleanup) {
+                              setFailed(true);
+                              const labels = result.failedSteps.map(step => step === "storage" ? "vault/custom/learning settings" : "stored resume file");
+                              setMessage(`Profile removed, but cleanup is incomplete for: ${labels.join(", ")}. Use Retry cleanup to finish removing orphaned data.`);
+                            } else {
+                              setMessage("Profile deleted.");
+                            }
                           });
                       }}
                     >
